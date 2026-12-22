@@ -383,6 +383,7 @@ def extract_media(chat, local_id, type_code, create_time, kind, media_dir, md5_o
             dat = find_image_file(account, chat, md5, create_time)
             if not dat:
                 raise RuntimeError("local .dat file not found")
+            result["thumbnail"] = dat.stem.endswith(("_t", "_h"))
             raw, fmt = decrypt_v2(dat.read_bytes(), aes, xor)
             if not raw:
                 raise RuntimeError("V2 image decrypt failed")

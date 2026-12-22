@@ -1311,6 +1311,7 @@ class Bot:
                         "mime": result.get("mime") or "image/jpeg",
                         "source": result.get("source") or ("wechat-" + kind),
                         "path": path,
+                        "thumbnail": bool(result.get("thumbnail")),
                     }
             except Exception as exc:
                 logger.info("wx media bridge %s local_id=%s read failed: %s", kind, local_id, exc)
@@ -1329,6 +1330,7 @@ class Bot:
                         "mime": resolved.get("mime") or "image/jpeg",
                         "source": resolved.get("source") or "quote",
                         "path": resolved["path"],
+                        "thumbnail": bool(resolved.get("thumbnail")),
                     }
             except Exception as exc:
                 logger.warning("resolved quote media read failed: %s", exc)
@@ -1628,6 +1630,7 @@ class Bot:
                 seen.add(key)
                 items.append(item)
         best = None
+        best_item = None
         for item in items:
             loaded = self._load_group_image(item, chat_username=chat_username, chat_name=chat_name)
             # A quote's resolved cache may hold WeChat's thumbnail while the full
@@ -1645,10 +1648,28 @@ class Bot:
                 continue
             if best is None or len(loaded.get("data") or b"") > len(best.get("data") or b""):
                 best = loaded
+                best_item = item
+        if best and best.get("thumbnail") and best_item:
+            # WeChat initially stores only a thumbnail and downloads the full local
+            # image asynchronously. Wait a little for it rather than editing the thumb.
+            wait_seconds = max(0.0, float(os.environ.get("WEIXIN_FULL_IMAGE_WAIT_SECONDS", "30")))
+            deadline = time.time() + wait_seconds
+            local_id = int(best_item.get("local_id") or 0)
+            timestamp = int(best_item.get("timestamp") or 0)
+            if local_id and timestamp:
+                while time.time() < deadline:
+                    time.sleep(1.5)
+                    fresh = self._wx_media_service(
+                        local_id, "image", timestamp, timeout=15, chat_username=chat_username
+                    )
+                    if fresh and not fresh.get("thumbnail") and len(fresh.get("data") or b"") > len(best.get("data") or b""):
+                        best = fresh
+                        logger.info("reference image full-resolution arrived bytes=%s", len(best.get("data") or b""))
+                        break
         if best:
             logger.info(
-                "reference image selected source=%s bytes=%s",
-                best.get("source"), len(best.get("data") or b""),
+                "reference image selected source=%s bytes=%s thumbnail=%s",
+                best.get("source"), len(best.get("data") or b""), bool(best.get("thumbnail")),
             )
         return best
 
