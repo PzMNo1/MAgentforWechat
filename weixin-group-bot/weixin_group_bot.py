@@ -2041,54 +2041,35 @@ class Bot:
                 reference = self._resolve_reference_image(job)
                 if reference:
                     log(f"reference image source={reference.get('source')} bytes={len(reference.get('data') or b'')}")
-                if reference and reference.get("source") in ("attachment", "quoted-viewer", "wechat-v2-local", "wechat-video-frame"):
-                    try:
-                        path, meta = aisenyu.generate_image(
-                            prompt, self.env, FILES_BOT_DIR, base, log=log, reference_image=reference
-                        )
-                    except Exception as exc:
-                        log(f"image edit with reference failed ({exc}); falling back to text-to-image with description")
-                        desc = self._describe_reference_image(reference, "生成图片")
-                        prompt_for_gen = (f"参考图片内容：{desc}\n生成要求：{prompt}" if desc else prompt)
-                        path, meta = aisenyu.generate_image(prompt_for_gen, self.env, FILES_BOT_DIR, base, log=log)
-                elif reference:
-                    desc = self._describe_reference_image(reference, "生成图片")
-                    prompt_for_gen = (f"参考图片内容：{desc}\n生成要求：{prompt}" if desc else prompt)
-                    if desc:
-                        log(f"using described reference image ({len(desc)} chars)")
-                    path, meta = aisenyu.generate_image(prompt_for_gen, self.env, FILES_BOT_DIR, base, log=log)
-                else:
-                    path, meta = aisenyu.generate_image(prompt, self.env, FILES_BOT_DIR, base, log=log)
+                # Only the user's own text goes to the image API. No aspect/text
+                # guard or reference-description prompt is appended or used as fallback.
+                path, meta = aisenyu.generate_image(
+                    prompt, self.env, FILES_BOT_DIR, base, log=log, reference_image=reference
+                )
             else:
                 reference = self._resolve_reference_image(job)
                 reference_video = self._resolve_reference_video(job)
                 task_id = job.get("task_id")
                 if not task_id:
-                    submitted = False
-                    if reference_video or reference:
-                        try:
-                            kwargs = {}
-                            if reference_video:
-                                kwargs["reference_videos"] = [reference_video]
-                            if reference and not reference_video:
-                                kwargs["reference_images"] = [reference]
-                            task_id = aisenyu.submit_video(prompt, self.env, log=log, **kwargs)
-                            log(
-                                "video reference attached images=%d videos=%d",
-                                1 if (reference and not reference_video) else 0,
-                                1 if reference_video else 0,
-                            )
-                            submitted = True
-                        except Exception as exc:
-                            log(f"video submit with reference failed ({exc}); retrying with vision description")
-                    if not submitted:
-                        video_prompt = prompt
-                        if reference:
-                            desc = self._describe_reference_image(reference, "生成视频（参考画面）")
-                            if desc:
-                                video_prompt = f"参考图片内容：{desc}\n视频要求：{prompt}"
-                                log(f"video reference image described ({len(desc)} chars)")
-                        task_id = aisenyu.submit_video(video_prompt, self.env, log=log)
+                    kwargs = {}
+                    if reference_video:
+                        kwargs["reference_videos"] = [reference_video]
+                    if reference and not reference_video:
+                        kwargs["reference_images"] = [reference]
+                    try:
+                        task_id = aisenyu.submit_video(prompt, self.env, log=log, **kwargs)
+                        log(
+                            "video reference attached images=%d videos=%d",
+                            1 if (reference and not reference_video) else 0,
+                            1 if reference_video else 0,
+                        )
+                    except Exception as exc:
+                        lower = str(exc or "").lower()
+                        policy = any(k in lower for k in ("policy", "content polic", "safety", "refusal", "violat", "安全", "违规"))
+                        if not kwargs or policy:
+                            raise
+                        log(f"video submit with reference failed ({exc}); retrying raw user prompt without reference")
+                        task_id = aisenyu.submit_video(prompt, self.env, log=log)
                     self.state.update_job(job_id, task_id=task_id)
                 path, meta = aisenyu.wait_and_download_video(
                     task_id, self.env, FILES_BOT_DIR, base, log=log, max_wait=900
