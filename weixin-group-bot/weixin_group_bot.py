@@ -8,6 +8,7 @@ reply when the bot is @mentioned (chat keeps group memory, engineering does not)
 """
 import argparse
 import base64
+import hashlib
 import html
 import json
 import logging
@@ -1555,6 +1556,174 @@ class Bot:
             "quoted_kind": kind,
         }]
 
+
+    def _ffmpeg_executable(self):
+        candidates = [os.environ.get("WECHAT_FFMPEG_BIN", "").strip(), shutil.which("ffmpeg") or ""]
+        for base in (
+            os.path.join(BOT_DIR, "vendor", "imageio_ffmpeg", "binaries"),
+            "/srv/wxbot/workspace/weixin-runtime-bot/vendor/imageio_ffmpeg/binaries",
+        ):
+            try:
+                for name in sorted(os.listdir(base)):
+                    if name.startswith("ffmpeg"):
+                        candidates.append(os.path.join(base, name))
+            except OSError:
+                pass
+        for candidate in candidates:
+            if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return ""
+
+    @staticmethod
+    def _extract_asr_text(value):
+        if isinstance(value, str):
+            return value.strip()
+        if isinstance(value, list):
+            return "\n".join(part for part in (Bot._extract_asr_text(item) for item in value) if part)
+        if isinstance(value, dict):
+            for key in ("text", "transcript", "transcription", "content"):
+                part = value.get(key)
+                if isinstance(part, str) and part.strip():
+                    return part.strip()
+            for key in ("result", "data", "segments", "results", "transcriptions"):
+                if key in value:
+                    text = Bot._extract_asr_text(value[key])
+                    if text:
+                        return text
+        return ""
+
+    def _video_frames_and_transcript(self, video_data, tag="video"):
+        """Extract a storyboard of frames and a DeepSeek ASR transcript from an original mp4."""
+        ffmpeg = self._ffmpeg_executable()
+        if not ffmpeg:
+            logger.info("[%s] ffmpeg not available for video analysis", tag)
+            return [], "", 0.0
+        tmpdir = tempfile.mkdtemp(prefix="wxvideo-")
+        try:
+            src = os.path.join(tmpdir, "input.mp4")
+            with open(src, "wb") as fh:
+                fh.write(video_data)
+            probe = subprocess.run(
+                [ffmpeg, "-hide_banner", "-i", src], capture_output=True, text=True, timeout=30
+            )
+            duration = 0.0
+            match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stderr or "")
+            if match:
+                duration = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
+            if duration <= 0:
+                duration = 30.0
+            count = 6 if duration <= 20 else 8
+            frames = []
+            for index in range(count):
+                timestamp = duration * (index + 0.5) / count
+                out = os.path.join(tmpdir, f"frame_{index}.jpg")
+                proc = subprocess.run(
+                    [
+                        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                        "-ss", f"{timestamp:.2f}", "-i", src, "-frames:v", "1",
+                        "-vf", "scale='min(640,iw)':-2", "-q:v", "3", out,
+                    ],
+                    capture_output=True, text=True, timeout=40,
+                )
+                if proc.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
+                    with open(out, "rb") as fh:
+                        frames.append({
+                            "data": fh.read(),
+                            "mime": "image/jpeg",
+                            "source": "video-frame",
+                            "timestamp": round(timestamp, 2),
+                        })
+            transcript = ""
+            audio_path = os.path.join(tmpdir, "audio.wav")
+            ap = subprocess.run(
+                [
+                    ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", audio_path,
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            if ap.returncode == 0 and os.path.isfile(audio_path) and os.path.getsize(audio_path) > 2000 and self.llm is not None:
+                try:
+                    with open(audio_path, "rb") as fh:
+                        audio = fh.read()
+                    result = self.llm.asr(audio, "video-audio.wav", "audio/wav", timeout=120)
+                    transcript = self._extract_asr_text(result).strip()
+                except Exception as exc:
+                    logger.info("[%s] video ASR failed: %s", tag, exc)
+            return frames, transcript, duration
+        except Exception as exc:
+            logger.info("[%s] video storyboard failed: %s", tag, exc)
+            return [], "", 0.0
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+    def _capture_quoted_channels_frames(self, quoted_text, chat_username=None, chat_name=None, max_frames=6):
+        """Best-effort storyboard of a quoted Channels (视频号) video via the WeChat viewer UI."""
+        snippet = str(quoted_text or "").strip()
+        frames = []
+        viewer = None
+        try:
+            with UI_LOCK:
+                main = self.ui.main_window()
+                rect = main["rect"]
+                self.ui.open_chat(main["id"], chat_name or self._group_name(chat_username))
+                root = self.window_tree(main["id"])
+                target = self._find_message_item_scrolling(
+                    main["id"], root, snippet, rect, scroll_up=True
+                )
+                if target is None:
+                    logger.info("channels capture: quoted message item not found for %r", snippet[:40])
+                    return []
+                bounds = target["bounds"]
+                before_ids = {window.get("id") for window in self.ui.desktop_windows()}
+                self.ui_tool("click", {"at": [int(bounds["x"] + bounds["w"] * 0.34), int(bounds["y"] + bounds["h"] * 0.78)]})
+                deadline = time.time() + 6
+                while time.time() < deadline:
+                    for window in self.ui.desktop_windows():
+                        if window.get("id") in before_ids or window.get("id") == main["id"]:
+                            continue
+                        if window.get("app_id") == "WeChatAppEx":
+                            viewer = window
+                            break
+                    if viewer:
+                        break
+                    time.sleep(0.25)
+                if not viewer:
+                    logger.info("channels capture: viewer window not opened for %r", snippet[:40])
+                    return []
+                time.sleep(6.5)
+                seen = set()
+                for index in range(8):
+                    try:
+                        result, text = self.mcp.call(
+                            "ui_tool",
+                            {"name": "screenshot", "arguments": {"window": viewer["id"]}},
+                            timeout=60,
+                        )
+                        data, _ = self._image_from_mcp_result(result, text)
+                    except Exception as exc:
+                        logger.info("channels capture screenshot failed: %s", exc)
+                        data = None
+                    if data:
+                        digest = hashlib.sha256(data).hexdigest()
+                        if digest not in seen:
+                            seen.add(digest)
+                            frames.append({"data": data, "mime": "image/png", "source": "channels-viewer"})
+                            if len(frames) >= max_frames:
+                                break
+                    time.sleep(1.2)
+                logger.info("channels capture: %d frames for %r", len(frames), snippet[:40])
+        except Exception as exc:
+            logger.info("channels capture failed for %r: %s", snippet[:40], exc)
+        finally:
+            if viewer:
+                try:
+                    self.mcp.call("ui_window_action", {"id": viewer["id"], "verb": "close"}, timeout=15)
+                except Exception:
+                    pass
+        return frames
+
     def _capture_quoted_image(self, quoted_text, chat_username=None, chat_name=None):
         """Open a quoted image/video viewer via UI and crop its toolbar for reference use."""
         snippet = re.sub(r"\s+", "", str(quoted_text or ""))[:12]
@@ -2336,6 +2505,9 @@ class Bot:
         uploaded_files = []
         ocr_text = None
         extra_context = None
+        quoted_content = str(job.get("quoted_content") or "").strip()
+        if quoted_content and quoted_content not in ("[图片]", "[视频]"):
+            extra_context = "引用内容：" + quoted_content[:3000]
         wants_ocr = bool(OCR_HINT_RE.search(text or ""))
         try:
             for item in job.get("media") or []:
@@ -2369,13 +2541,54 @@ class Bot:
                         job_id, item.get("local_id"), loaded.get("source"),
                     )
                 elif item.get("kind") == "video":
+                    resolved = item.get("resolved") if isinstance(item.get("resolved"), dict) else {}
+                    is_channels = resolved.get("source") == "weixin-finder-cover" or quoted_content.startswith("[视频号]")
+                    if is_channels:
+                        # 视频号卡片本地只有封面+描述；打开微信播放器抓多帧画面做剧情理解。
+                        captured = self._capture_quoted_channels_frames(
+                            text, chat_username=chat_username, chat_name=chat_name
+                        )
+                        if captured:
+                            images.extend({k: frame[k] for k in ("data", "mime")} for frame in captured)
+                            note = "引用的是视频号卡片（本地没有完整 mp4）。以下是从微信视频号播放器按时间抓取的多帧画面，请结合描述和画面分析。"
+                            if quoted_content:
+                                note += "视频号信息：" + quoted_content
+                            extra_context = (extra_context + "\n\n" if extra_context else "") + note
+                            logger.info(
+                                "[job %s] attached %d channels frames local_id=%s",
+                                job_id, len(captured), item.get("local_id"),
+                            )
+                            continue
+                    if item.get("local_id") and item.get("timestamp"):
+                        video = self._wx_media_service(
+                            int(item.get("local_id")), "video", int(item.get("timestamp")),
+                            timeout=25, chat_username=chat_username,
+                        )
+                        if video and video.get("data"):
+                            frames, transcript, duration = self._video_frames_and_transcript(
+                                video["data"], tag=f"job {job_id}"
+                            )
+                            if frames:
+                                images.extend({k: frame[k] for k in ("data", "mime")} for frame in frames)
+                                note = (
+                                    f"参考视频（约 {duration:.1f} 秒）：以下是从原始视频按时间均匀截取的多帧画面"
+                                    "（每张图对应一个时间点，注意画面变化和结尾反转）。"
+                                )
+                                if transcript:
+                                    note += "\n视频语音转写：" + transcript[:3000]
+                                extra_context = (extra_context + "\n\n" if extra_context else "") + note
+                                logger.info(
+                                    "[job %s] attached %d video frames transcript=%d chars duration=%.1fs local_id=%s",
+                                    job_id, len(frames), len(transcript), duration, item.get("local_id"),
+                                )
+                                continue
                     loaded = self._load_group_image(
                         item, chat_username=chat_username, chat_name=chat_name
                     )
                     if not loaded:
                         continue
                     images.append({k: loaded[k] for k in ("data", "mime")})
-                    video_note = "参考视频无法直接读取完整视频，附件是视频画面截图/一帧，仅能参考该画面。"
+                    video_note = "参考视频画面（只能读取该帧/封面，无法读取完整视频）。"
                     extra_context = (extra_context + "\n\n" if extra_context else "") + video_note
                     logger.info(
                         "[job %s] attached video frame local_id=%s source=%s",
