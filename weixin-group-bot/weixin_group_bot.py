@@ -2126,9 +2126,8 @@ class Bot:
                     try:
                         task_id = aisenyu.submit_video(prompt, self.env, log=log, **kwargs)
                         log(
-                            "video reference attached images=%d videos=%d",
-                            1 if (reference and not reference_video) else 0,
-                            1 if reference_video else 0,
+                            f"video reference attached images={1 if (reference and not reference_video) else 0} "
+                            f"videos={1 if reference_video else 0}"
                         )
                     except Exception as exc:
                         if not kwargs:
