@@ -2064,12 +2064,12 @@ class Bot:
                             1 if reference_video else 0,
                         )
                     except Exception as exc:
-                        lower = str(exc or "").lower()
-                        policy = any(k in lower for k in ("policy", "content polic", "safety", "refusal", "violat", "安全", "违规"))
-                        if not kwargs or policy:
+                        if not kwargs:
                             raise
-                        log(f"video submit with reference failed ({exc}); retrying raw user prompt without reference")
-                        task_id = aisenyu.submit_video(prompt, self.env, log=log)
+                        # Keep the same reference payload on retry; never silently
+                        # downgrade a referenced video request to text-only.
+                        log(f"video submit with reference failed ({exc}); retrying with the same reference")
+                        task_id = aisenyu.submit_video(prompt, self.env, log=log, **kwargs)
                     self.state.update_job(job_id, task_id=task_id)
                 path, meta = aisenyu.wait_and_download_video(
                     task_id, self.env, FILES_BOT_DIR, base, log=log, max_wait=900
