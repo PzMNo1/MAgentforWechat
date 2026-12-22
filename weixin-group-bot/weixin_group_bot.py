@@ -1668,8 +1668,8 @@ class Bot:
                 main = self.ui.main_window()
                 rect = main["rect"]
                 self.ui.open_chat(main["id"], chat_name or self._group_name(chat_username))
-                root = self.window_tree(main["id"])
-                target = self._find_message_item_scrolling(
+                root = self.ui.window_tree(main["id"])
+                target = self.ui._find_message_item_scrolling(
                     main["id"], root, snippet, rect, scroll_up=True
                 )
                 if target is None:
@@ -1677,7 +1677,7 @@ class Bot:
                     return []
                 bounds = target["bounds"]
                 before_ids = {window.get("id") for window in self.ui.desktop_windows()}
-                self.ui_tool("click", {"at": [int(bounds["x"] + bounds["w"] * 0.34), int(bounds["y"] + bounds["h"] * 0.78)]})
+                self.ui.ui_tool("click", {"at": [int(bounds["x"] + bounds["w"] * 0.34), int(bounds["y"] + bounds["h"] * 0.78)]})
                 deadline = time.time() + 6
                 while time.time() < deadline:
                     for window in self.ui.desktop_windows():
