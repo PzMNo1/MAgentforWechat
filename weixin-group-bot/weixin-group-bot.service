@@ -11,6 +11,7 @@ WorkingDirectory=/opt/wechat-agent/weixin-group-bot
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONIOENCODING=utf-8
 Environment=LANG=C.UTF-8
+EnvironmentFile=-/opt/wechat-agent/weixin-group-bot/bot.env
 ExecStart=/usr/bin/python3 /opt/wechat-agent/weixin-group-bot/weixin_group_bot.py
 Restart=always
 RestartSec=5

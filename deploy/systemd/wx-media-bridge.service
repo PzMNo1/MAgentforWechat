@@ -3,6 +3,7 @@
 Description=WeChat local media bridge for the group bot
 After=network.target
 [Service]
+EnvironmentFile=-/opt/wechat-agent/wechat-media-bridge/bridge.env
 Type=simple
 ExecStart=/usr/bin/python3 /opt/wechat-agent/wechat-media-bridge/wx-media-bridge-daemon.py
 Restart=always

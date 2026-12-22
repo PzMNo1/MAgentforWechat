@@ -19,7 +19,7 @@ DEFAULT_IMAGE_RESOLUTION = "4k"
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
-# 与 www.paomian233.com 生图模式（ImageGenerationClient.js）保持一致的高清画幅预设。
+# 与网站生图模式（ImageGenerationClient.js）保持一致的高清画幅预设。
 IMAGE_ASPECT_PRESETS = {
     "9:16": {"ratio": "9:16", "width": 2160, "height": 3840, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 2480, "height": 3312, "orientation": "竖版"},

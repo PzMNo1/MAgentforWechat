@@ -1,0 +1,7 @@
+# 模型固定为官方 DeepSeek：deepseek-flash = DeepSeek-V4.1-Flash（与主号一致）
+# 推理等级开到最高档 max，工程任务使用完整推理能力
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoningEffort: max
