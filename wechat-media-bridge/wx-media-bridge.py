@@ -18,6 +18,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
@@ -247,13 +248,28 @@ def find_image_file(account, chat, md5, create_time):
             candidates.append(base / ym / "Img")
         if base.is_dir():
             candidates.extend(sorted(p for p in base.iterdir() if p.is_dir()))
+        fallback_thumb = None
         for img_dir in candidates:
             if not img_dir.is_dir():
                 continue
             for prefix in ("", "_h", "_t"):
                 path = img_dir / f"{md5}{prefix}.dat"
-                if path.is_file():
+                if not path.is_file():
+                    continue
+                if prefix == "":
                     return path
+                if fallback_thumb is None:
+                    fallback_thumb = path
+        # WeChat can expose only the thumbnail first and download the full image
+        # shortly afterwards; give it a brief chance rather than using the thumb.
+        if fallback_thumb is not None:
+            for _ in range(4):
+                time.sleep(0.5)
+                for img_dir in candidates:
+                    full = img_dir / f"{md5}.dat"
+                    if full.is_file():
+                        return full
+            return fallback_thumb
         for path in (account / "msg" / "attach").rglob(f"{md5}*.dat"):
             return path
         return None

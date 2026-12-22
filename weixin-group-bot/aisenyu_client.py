@@ -365,11 +365,32 @@ def _prompt_requests_visible_text(text):
     return bool(_IMAGE_TEXT_REQUEST_RE.search(value))
 
 
+_IMAGE_REFERENCE_GUARD = (
+    "【参考图】保持参考图中除用户明确要求修改的内容之外的构图、背景、纸张/场景、原有文字、"
+    "手写笔迹和细节不变；不要重绘、省略或替换原有文字。"
+)
+
+
 def _with_image_text_guard(prompt):
     text = str(prompt or "").strip()
     if not text or _prompt_requests_visible_text(text) or _IMAGE_NO_TEXT_GUARD in text:
         return text
     return f"{text}\n\n{_IMAGE_NO_TEXT_GUARD}"
+
+
+def _with_reference_guard(prompt):
+    text = str(prompt or "").strip()
+    if not text or _IMAGE_REFERENCE_GUARD in text:
+        return text
+    return f"{text}\n\n{_IMAGE_REFERENCE_GUARD}"
+
+
+def _finalize_image_prompt(prompt, reference_image):
+    # An edit must preserve existing signs/handwriting; suppressing all text would
+    # make the model repaint or garble text that already exists in the reference.
+    if reference_image:
+        return _with_reference_guard(prompt)
+    return _with_image_text_guard(prompt)
 
 
 def _build_image_aspect_prompt(prompt, aspect, has_reference):
@@ -396,11 +417,11 @@ def prepare_image_request(prompt, reference_image=None, explicit_size=""):
     original = str(prompt or "").strip()
     explicit_size = str(explicit_size or "").strip()
     if explicit_size and explicit_size.lower() != "auto":
-        return {"prompt": _with_image_text_guard(original), "size": explicit_size, "aspect": None, "source": "explicit"}
+        return {"prompt": _finalize_image_prompt(original, reference_image), "size": explicit_size, "aspect": None, "source": "explicit"}
     custom_size = _detect_image_explicit_size(original)
     if custom_size:
         directive = f"【画幅】使用 {custom_size} 画幅，主体完整落在画布内。"
-        return {"prompt": _with_image_text_guard(f"{original}\n\n{directive}"), "size": custom_size, "aspect": None, "source": "prompt-size"}
+        return {"prompt": _finalize_image_prompt(f"{original}\n\n{directive}", reference_image), "size": custom_size, "aspect": None, "source": "prompt-size"}
     ratio = _detect_image_explicit_aspect(original)
     source = "prompt"
     has_reference = bool(reference_image)
@@ -422,13 +443,13 @@ def prepare_image_request(prompt, reference_image=None, explicit_size=""):
         aspect = dict(preset)
         aspect["size"] = size
         return {
-            "prompt": _with_image_text_guard(_build_image_aspect_prompt(original, aspect, has_reference)),
+            "prompt": _finalize_image_prompt(_build_image_aspect_prompt(original, aspect, has_reference), reference_image),
             "size": size,
             "aspect": aspect,
             "source": source,
         }
     return {
-        "prompt": _with_image_text_guard(_build_image_aspect_prompt(original, None, has_reference)),
+        "prompt": _finalize_image_prompt(_build_image_aspect_prompt(original, None, has_reference), reference_image),
         "size": "auto",
         "aspect": None,
         "source": "auto",

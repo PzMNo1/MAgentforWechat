@@ -1616,14 +1616,41 @@ class Bot:
     def _resolve_reference_image(self, job):
         chat_username = job.get("chat_username") or GROUP_USERNAME
         chat_name = job.get("chat_name") or self._group_name(chat_username)
-        items = list(job.get("quoted_media") or [])
-        if not items:
-            items = [item for item in (job.get("media") or []) if item.get("kind") in ("image", "video")]
+        items = []
+        seen = set()
+        for source in (job.get("quoted_media") or [], job.get("media") or []):
+            for item in source:
+                if item.get("kind") not in ("image", "video"):
+                    continue
+                key = (item.get("local_id"), item.get("kind"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                items.append(item)
+        best = None
         for item in items:
             loaded = self._load_group_image(item, chat_username=chat_username, chat_name=chat_name)
-            if loaded:
-                return loaded
-        return None
+            # A quote's resolved cache may hold WeChat's thumbnail while the full
+            # local .dat has since arrived; try a fresh extraction and take the larger.
+            if loaded and item.get("resolved") and item.get("local_id"):
+                fresh = self._wx_media_service(
+                    int(item.get("local_id") or 0),
+                    "image" if item.get("kind") == "image" else "video_frame",
+                    int(item.get("timestamp") or 0),
+                    chat_username=chat_username,
+                )
+                if fresh and len(fresh.get("data") or b"") > len(loaded.get("data") or b""):
+                    loaded = fresh
+            if not loaded:
+                continue
+            if best is None or len(loaded.get("data") or b"") > len(best.get("data") or b""):
+                best = loaded
+        if best:
+            logger.info(
+                "reference image selected source=%s bytes=%s",
+                best.get("source"), len(best.get("data") or b""),
+            )
+        return best
 
     def _resolve_reference_video(self, job):
         chat_username = job.get("chat_username") or GROUP_USERNAME
