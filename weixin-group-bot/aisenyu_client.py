@@ -19,7 +19,7 @@ DEFAULT_IMAGE_RESOLUTION = "4k"
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
-# 与网站生图模式（ImageGenerationClient.js）保持一致的高清画幅预设。
+# 与 www.paomian233.com 生图模式（ImageGenerationClient.js）保持一致的高清画幅预设。
 IMAGE_ASPECT_PRESETS = {
     "9:16": {"ratio": "9:16", "width": 2160, "height": 3840, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 2480, "height": 3312, "orientation": "竖版"},
@@ -39,7 +39,7 @@ DEFAULT_VIDEO_BASE = "https://api.aisenyu.com/v1"
 DEFAULT_VIDEO_MODEL = "muse-video-2"
 DEFAULT_VIDEO_ASPECT = "16:9"
 DEFAULT_VIDEO_TIMEOUT = 180
-DEFAULT_ENV_FILE = os.environ.get("WEIXIN_BOT_ENV_FILE", "/opt/wechat-agent/weixin-group-bot/aisenyu.env")
+DEFAULT_ENV_FILE = "/srv/wxbot/workspace/weixin-runtime-bot/aisenyu.env"
 
 
 def load_env(path=DEFAULT_ENV_FILE):
@@ -365,63 +365,20 @@ def _prompt_requests_visible_text(text):
     return bool(_IMAGE_TEXT_REQUEST_RE.search(value))
 
 
-_IMAGE_REFERENCE_GUARD = (
-    "【参考图】保持参考图中除用户明确要求修改的内容之外的构图、背景、纸张/场景、原有文字、"
-    "手写笔迹和细节不变；不要重绘、省略或替换原有文字。"
-)
-
-
-def _with_image_text_guard(prompt):
-    text = str(prompt or "").strip()
-    if not text or _prompt_requests_visible_text(text) or _IMAGE_NO_TEXT_GUARD in text:
-        return text
-    return f"{text}\n\n{_IMAGE_NO_TEXT_GUARD}"
-
-
-def _with_reference_guard(prompt):
-    text = str(prompt or "").strip()
-    if not text or _IMAGE_REFERENCE_GUARD in text:
-        return text
-    return f"{text}\n\n{_IMAGE_REFERENCE_GUARD}"
-
-
-def _finalize_image_prompt(prompt, reference_image):
-    # An edit must preserve existing signs/handwriting; suppressing all text would
-    # make the model repaint or garble text that already exists in the reference.
-    if reference_image:
-        return _with_reference_guard(prompt)
-    return _with_image_text_guard(prompt)
-
-
-def _build_image_aspect_prompt(prompt, aspect, has_reference):
-    if not aspect:
-        return (
-            f"{prompt}\n\n"
-            "【画幅】请根据画面内容选择最合适的画幅比例，不要默认使用正方形；"
-            "若内容没有明显的横竖倾向，使用 3:4 竖版。"
-        )
-    if has_reference:
-        return (
-            f"{prompt}\n\n"
-            f"【画幅】沿用参考图的 {aspect['ratio']} {aspect['orientation']} 画幅（{aspect['size']}），不要改成其他比例。"
-        )
-    return (
-        f"{prompt}\n\n"
-        f"【画幅】{aspect['ratio']} {aspect['orientation']}（{aspect['size']}），"
-        "请按此比例构图，主体完整落在画布内。"
-    )
-
-
 def prepare_image_request(prompt, reference_image=None, explicit_size=""):
-    """Resolve aspect/size like the website image mode (ImageGenerationClient.js)."""
+    """Resolve only the output size/aspect; never rewrite the user's prompt.
+
+    Extra text guards/aspect instructions used to be appended here, but they
+    distort reference-image edits (especially preserving handwriting/copy) and
+    made the model behave unlike the chosen model's normal endpoint.
+    """
     original = str(prompt or "").strip()
     explicit_size = str(explicit_size or "").strip()
     if explicit_size and explicit_size.lower() != "auto":
-        return {"prompt": _finalize_image_prompt(original, reference_image), "size": explicit_size, "aspect": None, "source": "explicit"}
+        return {"prompt": original, "size": explicit_size, "aspect": None, "source": "explicit"}
     custom_size = _detect_image_explicit_size(original)
     if custom_size:
-        directive = f"【画幅】使用 {custom_size} 画幅，主体完整落在画布内。"
-        return {"prompt": _finalize_image_prompt(f"{original}\n\n{directive}", reference_image), "size": custom_size, "aspect": None, "source": "prompt-size"}
+        return {"prompt": original, "size": custom_size, "aspect": None, "source": "prompt-size"}
     ratio = _detect_image_explicit_aspect(original)
     source = "prompt"
     has_reference = bool(reference_image)
@@ -434,26 +391,14 @@ def prepare_image_request(prompt, reference_image=None, explicit_size=""):
         ratio = _detect_image_content_aspect(original)
         source = "content"
     if not ratio:
-        # 网站生图模式在无明确倾向时推荐 3:4 竖版；这里直接落到网站的高清 3:4 预设，
-        # 避免上游 size=auto 只返回约 1k 的图片。
         ratio = "3:4"
         source = "default"
     size, preset = _pixel_size_for_ratio(ratio)
     if preset and size:
         aspect = dict(preset)
         aspect["size"] = size
-        return {
-            "prompt": _finalize_image_prompt(_build_image_aspect_prompt(original, aspect, has_reference), reference_image),
-            "size": size,
-            "aspect": aspect,
-            "source": source,
-        }
-    return {
-        "prompt": _finalize_image_prompt(_build_image_aspect_prompt(original, None, has_reference), reference_image),
-        "size": "auto",
-        "aspect": None,
-        "source": "auto",
-    }
+        return {"prompt": original, "size": size, "aspect": aspect, "source": source}
+    return {"prompt": original, "size": "auto", "aspect": None, "source": "auto"}
 
 
 def _normalize_image_quality(value):

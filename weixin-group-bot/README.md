@@ -16,3 +16,6 @@ python3 weixin_group_bot.py
 ```
 
 请先部署 `weixin-runtime` 并完成微信登录，否则 bot 无法读取消息或调用 UI。
+
+
+说明：图生图时只使用微信本地原图；如果微信只缓存了缩略图，会先打开会话触发原图下载并等待（`WEIXIN_FULL_IMAGE_WAIT_SECONDS`，默认 30 秒），不会用缩略图去编辑。生图 prompt 会原样传给模型，不再自动追加“不要文字/画幅/保持参考图文字”等额外限制；画幅只通过接口的 `size` 参数控制。

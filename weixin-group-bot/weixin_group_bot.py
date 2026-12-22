@@ -1650,8 +1650,16 @@ class Bot:
                 best = loaded
                 best_item = item
         if best and best.get("thumbnail") and best_item:
-            # WeChat initially stores only a thumbnail and downloads the full local
-            # image asynchronously. Wait a little for it rather than editing the thumb.
+            # Never edit WeChat's small thumbnail. Opening the chat makes the
+            # desktop client download the original visible image; then poll the
+            # local cache until the full-resolution decrypted bytes are available.
+            try:
+                with UI_LOCK:
+                    main = self.ui.main_window()
+                    self.ui.open_chat(main["id"], chat_name)
+                time.sleep(1.0)
+            except Exception as exc:
+                logger.info("open chat to trigger original image download failed: %s", exc)
             wait_seconds = max(0.0, float(os.environ.get("WEIXIN_FULL_IMAGE_WAIT_SECONDS", "30")))
             deadline = time.time() + wait_seconds
             local_id = int(best_item.get("local_id") or 0)
@@ -1666,6 +1674,12 @@ class Bot:
                         best = fresh
                         logger.info("reference image full-resolution arrived bytes=%s", len(best.get("data") or b""))
                         break
+            if best.get("thumbnail"):
+                logger.warning(
+                    "reference image original still not downloaded after %.1fs; refusing thumbnail",
+                    wait_seconds,
+                )
+                raise RuntimeError("参考图原图尚未下载完成，请稍等片刻再试")
         if best:
             logger.info(
                 "reference image selected source=%s bytes=%s thumbnail=%s",
