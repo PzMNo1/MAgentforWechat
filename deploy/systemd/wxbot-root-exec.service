@@ -1,0 +1,6 @@
+# /etc/systemd/system/wxbot-root-exec.service
+[Unit]
+Description=wxbot root exec queue
+[Service]
+Type=oneshot
+ExecStart=/opt/wechat-agent/deploy/root-exec/runner.sh

@@ -1,0 +1,50 @@
+# secrets & local state
+.env
+.env.*
+!.env.example
+*.env
+aisenyu.env
+paomian.env
+*.session.json
+ciphertool-session.json
+api-token
+wxbot.env*
+
+# bot local data
+bot.log
+*.log
+state.json
+memory*.sqlite3
+wxmedia_requests/
+wxmedia_cache/
+media/
+files/
+deploy-service.log
+
+# generated media / uploads
+*.mp4
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.pdf
+*.docx
+*.zip
+!superagent/docs/**/*.png
+
+# python / node / build artifacts
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+node_modules.*/
+lib/
+dist/
+target/
+.coverage
+.DS_Store
+
+# superagent local artifacts
+superagent/.artifacts/
+superagent/.lib-backup-pre-lifecycle/
+superagent/test-reverse.mjs

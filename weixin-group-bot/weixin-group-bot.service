@@ -1,0 +1,19 @@
+[Unit]
+Description=Weixin group bot (image/video generation, @ replies, engineering mode)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wxbot
+Group=wxbot
+WorkingDirectory=/opt/wechat-agent/weixin-group-bot
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/python3 /opt/wechat-agent/weixin-group-bot/weixin_group_bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

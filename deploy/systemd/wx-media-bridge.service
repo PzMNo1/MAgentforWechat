@@ -1,0 +1,13 @@
+# /etc/systemd/system/wx-media-bridge.service
+[Unit]
+Description=WeChat local media bridge for the group bot
+After=network.target
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/wechat-agent/wechat-media-bridge/wx-media-bridge-daemon.py
+Restart=always
+RestartSec=2
+StandardOutput=null
+StandardError=null
+[Install]
+WantedBy=multi-user.target

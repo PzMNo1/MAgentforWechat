@@ -1,0 +1,8 @@
+# /etc/systemd/system/wxbot-root-exec.timer
+[Unit]
+Description=run wxbot root exec queue every 30s
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=30
+[Install]
+WantedBy=timers.target
