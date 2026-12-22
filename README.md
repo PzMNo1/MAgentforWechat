@@ -524,6 +524,7 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 生图/生视频命令提交前，bot 会先调用 DeepSeek 官方安全审核接口（`safety_check=high`）对提示词做审核：
 
 - 涉及色情、暴力血腥、违法犯罪、政治敏感、仇恨歧视、真实人物隐私等敏感内容的请求会被拦截，并回复“这次生图/生视频请求没有通过内容安全审核，换个描述再试。”；
+- 现实中国政治人物、政党/政治组织、敏感政治事件/符号还会经过本地硬性关键词拦截（例如“国民党”“蒋介石”“林彪”等），即使模型审核想按“历史人物/只提名字”放行也会直接拒绝；
 - 审核服务不可用或返回异常时默认**拒绝生成**（fail-closed），不会绕过审核；
 - 生成服务自身的策略拦截仍会另外生效；群聊 @聊天 也有独立的原有安全分类。
 
@@ -546,6 +547,29 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 - 引用公众号文章：bot 会读取文章标题/正文（已处理微信 XML 的 `&amp;` 转义）；
 - 引用视频号卡片：bot 会解析视频号昵称、描述、时长和**封面图**交给视觉模型理解；Linux 微信的完整视频帧目前不能直接解码（视频 CDN 是加密/混淆的），所以复杂依赖完整视频画面的问题可能仍受限；
 - 引用文件：bot 会解密/读取文件并交给工程任务或聊天。
+
+### 8.5.1 屏蔽指定用户（黑名单）
+
+有些群友可能反复试探敏感内容或骚扰机器人，可以将其加入黑名单：
+
+```bash
+# 服务器上直接编辑；每行一个标识（wxid / 群昵称 / 显示名，# 开头为注释）
+sudo -u wxbot tee /opt/wechat-agent/weixin-group-bot/blocked_users.txt >/dev/null <<'EOF'
+wxid_example_user
+某人的群昵称
+EOF
+sudo chmod 600 /opt/wechat-agent/weixin-group-bot/blocked_users.txt
+```
+
+也可以设置环境变量 `WEIXIN_BOT_BLOCKED_USERS`（英文逗号分隔多个标识），或用 `WEIXIN_BOT_BLOCKED_USERS_FILE` 指定其他文件路径。黑名单文件会在运行时自动重新读取，无需重启。
+
+被拉黑的用户：
+- @机器人不会回复；
+- `生图` / `生视频` / `生文件` 不会建任务、不会生成或发送结果；
+- 消息不进入群记忆，也不作为后续引用的参考；
+- 已排队但还没执行的任务会在 worker 里被静默丢弃。
+
+建议优先使用稳定的 `wxid`（可通过 `wx contacts` 或日志中的 `sender_username` 获取），群昵称只作为辅助匹配。
 
 ### 8.6 Superagent（可选）
 

@@ -71,6 +71,64 @@ def _load_groups():
 
 GROUPS = _load_groups()
 GROUP_NAMES = {g["username"]: g["name"] for g in GROUPS}
+
+# Users in this list are ignored completely: no @ replies, no image/video/engineering
+# jobs, no memory recording. Tokens can be wxid, group nickname/display name, or a
+# custom id; configure via WEIXIN_BOT_BLOCKED_USERS and/or blocked_users.txt.
+BLOCKED_USERS_FILE = os.environ.get(
+    "WEIXIN_BOT_BLOCKED_USERS_FILE", os.path.join(BOT_DIR, "blocked_users.txt")
+)
+_BLOCKED_USERS_CACHE = {"key": None, "tokens": set()}
+
+
+def blocked_user_tokens():
+    tokens = {
+        part.strip().lower()
+        for part in re.split(r"[,;\n]+", os.environ.get("WEIXIN_BOT_BLOCKED_USERS", ""))
+        if part.strip()
+    }
+    try:
+        stat = os.stat(BLOCKED_USERS_FILE)
+        key = (stat.st_mtime_ns, stat.st_size)
+        if _BLOCKED_USERS_CACHE["key"] != key:
+            file_tokens = set()
+            with open(BLOCKED_USERS_FILE, "r", encoding="utf-8") as fh:
+                for raw in fh:
+                    line = raw.split("#", 1)[0].strip()
+                    for part in re.split(r"[,;\n]+", line):
+                        if part.strip():
+                            file_tokens.add(part.strip().lower())
+            _BLOCKED_USERS_CACHE["tokens"] = file_tokens
+            _BLOCKED_USERS_CACHE["key"] = key
+        tokens |= _BLOCKED_USERS_CACHE["tokens"]
+    except OSError:
+        pass
+    return tokens
+
+
+def message_identity_values(msg):
+    return (
+        msg.get("sender"),
+        msg.get("sender_username"),
+        msg.get("sender_group_nickname"),
+        msg.get("sender_contact_display"),
+    )
+
+
+def is_blocked_message(msg):
+    tokens = blocked_user_tokens()
+    if not tokens:
+        return False
+    return any(str(value or "").strip().lower() in tokens for value in message_identity_values(msg))
+
+
+def is_blocked_job(job):
+    tokens = blocked_user_tokens()
+    if not tokens:
+        return False
+    return any(str(value or "").strip().lower() in tokens for value in message_identity_values(job))
+
+
 SELF_DISPLAY = os.environ.get("WEIXIN_BOT_SELF_NAME", "Bot Display Name")
 SELF_WXID = os.environ.get("WEIXIN_BOT_SELF_WXID", "wxid_bot")
 SELF_GROUP_NICK = os.environ.get("WEIXIN_BOT_SELF_GROUP_NICK", "群助手（AI版）")
@@ -1121,6 +1179,8 @@ class Bot:
         try:
             data = self.fetch_history(limit=500, chat_username=chat_username)
             for msg in data.get("messages") or []:
+                if is_blocked_message(msg):
+                    continue
                 self._record_memory_message(msg, chat_username)
             counts = memory.counts()
             logger.info("[memory] 记忆库就绪（%s）：%s", self._group_name(chat_username), counts)
@@ -1932,6 +1992,13 @@ class Bot:
                 self.jobs.task_done()
 
     def process_job(self, job):
+        if is_blocked_job(job):
+            logger.info(
+                "[job %s] skipped: sender is blocked (%s)",
+                job.get("id"), job.get("sender_username") or job.get("sender") or "?",
+            )
+            self.state.remove_job(job.get("id"))
+            return
         kind = job.get("kind")
         if kind in ("image", "video"):
             self.process_media_job(job)
@@ -2603,6 +2670,8 @@ class Bot:
             try:
                 data = self.fetch_history(limit=50, chat_username=username)
                 for msg in data.get("messages") or []:
+                    if is_blocked_message(msg):
+                        continue
                     self._remember_context(msg, username)
                     self._remember_media(msg, username)
                     self._record_memory_message(msg, username)
@@ -2613,6 +2682,8 @@ class Bot:
         msgs = data.get("messages") or []
         cursor = message_cursor(msgs[-1]) if msgs else (0, 0)
         for msg in msgs:
+            if is_blocked_message(msg):
+                continue
             self._remember_context(msg, username)
             self._remember_media(msg, username)
             self._record_memory_message(msg, username)
@@ -2671,6 +2742,16 @@ class Bot:
                         key = message_cursor(msg)
                         if key <= cursor:
                             continue
+                        if is_blocked_message(msg):
+                            logger.info(
+                                "ignored blocked user message local_id=%s sender=%s in %r",
+                                msg.get("local_id"),
+                                msg.get("sender_username") or msg.get("sender") or "?",
+                                name,
+                            )
+                            cursor = key
+                            self.state.set_cursor(cursor, username)
+                            continue
                         self.handle_message(
                             msg, context, chat_username=username, chat_name=name
                         )
@@ -2690,6 +2771,12 @@ class Bot:
     def handle_message(self, msg, context=None, chat_username=None, chat_name=None):
         chat_username = chat_username or GROUP_USERNAME
         chat_name = chat_name or self._group_name(chat_username)
+        if is_blocked_message(msg):
+            logger.info(
+                "ignored blocked user message local_id=%s sender=%s in %r",
+                msg.get("local_id"), msg.get("sender_username") or msg.get("sender") or "?", chat_name,
+            )
+            return
         raw_content = str(msg.get("content") or "")
         quoted_info = {}
         if msg.get("type_code") == 1 and msg.get("type_id") == "text":

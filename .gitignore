@@ -14,6 +14,7 @@ wxbot.env*
 bot.log
 *.log
 state.json
+blocked_users.txt
 memory*.sqlite3
 wxmedia_requests/
 wxmedia_cache/
