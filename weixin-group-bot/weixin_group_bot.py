@@ -2267,34 +2267,6 @@ class Bot:
             job_id, kind, chat_name, job.get("sender", ""), prompt[:120],
         )
         try:
-            if job.get("generation_safety") not in ("allow", "refuse"):
-                verdict = paomian.moderate_generation_prompt(self.llm, prompt, kind=kind)
-                job["generation_safety"] = verdict.get("safety", "refuse")
-                job["generation_safety_category"] = verdict.get("category", "")
-                job["generation_safety_reason"] = verdict.get("reason", "")
-                self.state.update_job(
-                    job_id,
-                    generation_safety=job["generation_safety"],
-                    generation_safety_category=job["generation_safety_category"],
-                    generation_safety_reason=job["generation_safety_reason"],
-                )
-                log(
-                    f"generation safety={job['generation_safety']} "
-                    f"category={job['generation_safety_category']} "
-                    f"reason={job['generation_safety_reason']}"
-                )
-            if job.get("generation_safety") == "refuse":
-                if job.get("generation_safety_category") == "unavailable":
-                    notice = "内容安全审核服务暂时不可用，请稍后再试。"
-                else:
-                    notice = (
-                        "这次生视频请求没有通过内容安全审核，换个描述再试。"
-                        if kind == "video"
-                        else "这次生图请求没有通过内容安全审核，换个描述再试。"
-                    )
-                self._send_text_retry(job_id, notice, chat_name=chat_name, chat_username=chat_username)
-                self.state.remove_job(job_id)
-                return
             if kind == "image":
                 reference = self._resolve_reference_image(job)
                 if reference:
