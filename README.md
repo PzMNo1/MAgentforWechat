@@ -246,6 +246,7 @@ IMAGE_SIZE=
 IMAGE_QUALITY=high
 IMAGE_RESOLUTION=2k
 IMAGE_EDIT_COMPLEXITY=medium
+IMAGE_PROMPT_ENHANCE=1
 # 改图提示词模板，必须包含 {prompt}；留空可关闭
 # IMAGE_EDIT_PROMPT_TEMPLATE=基于参考图进行修改：{prompt}。只改动上述要求修改的内容，参考图中未要求修改的主体、构图、位置和文字保持不变。
 IMAGE_TIMEOUT_SECONDS=300
@@ -269,9 +270,10 @@ sudo chmod 600 /opt/wechat-agent/weixin-group-bot/aisenyu.env
 | `IMAGE_RESOLUTION` | 默认尺寸档：`2k`（默认）或 `4k`；群命令前加 `4K`/`高清` 可单次切到 4K 高清模式（固定 `quality=max`） |
 | `IMAGE_EDIT_COMPLEXITY` | 改图默认复杂度：`low` / `medium` / `high`，默认 `medium`；提示词要求文字、信息图、海报等时自动用 `high` |
 | `IMAGE_EDIT_PROMPT_TEMPLATE` | 改图提示词模板，必须包含 `{prompt}`；留空可关闭，默认只改动要求内容、其余保持不变 |
+| `IMAGE_PROMPT_ENHANCE` | 文生图是否先用 LLM 扩写提示词，默认 `1`；设为 `0` 关闭（参考图改图不做扩写） |
 | `IMAGE_TIMEOUT_SECONDS` / `VIDEO_TIMEOUT_SECONDS` | 请求超时 |
 
-> `prepare_image_request()` **不会改写你的文字**，只根据参考图/提示词和分辨率档位选择接口的 `size`；改图时由 `generate_image()` 套用可配置的改图模板。`size` 为固定像素时不会发送 `resolution` 字段。
+> `prepare_image_request()` 只根据参考图/提示词和分辨率档位选择接口的 `size`；文生图默认由 `generate_image()` 调 LLM 扩写提示词（可用 `IMAGE_PROMPT_ENHANCE=0` 关闭），改图则由 `generate_image()` 套用可配置的改图模板。`size` 为固定像素时不会发送 `resolution` 字段。
 
 ### 5.2 `paomian.env` — 聊天 / DeepSeek
 
@@ -483,7 +485,8 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 
 注意：
 - 生图命令和 `生视频`/`生文件` 一样，**不用 @**；如果 @ 机器人并写 `生图...`，它只会提示你“直接发送以「生图」开头的消息”；
-- 生图提示词会**原样发送**，不会自动追加“不要文字/画幅”等额外限制；改图时会套用可配置模板（`IMAGE_EDIT_PROMPT_TEMPLATE`，默认“基于参考图进行修改：{prompt}。只改动上述要求修改的内容，参考图中未要求修改的主体、构图、位置和文字保持不变。”），仍建议在提示里写清“只改什么、保留什么”；图生图失败直接报错，不会把参考图描述拼成一条新 prompt 去绕过；
+- 文生图（无参考图）默认会先用 LLM 把简短需求扩写成更完整的提示词（保留用户要求的主题和文字，补充构图、光影、版式、元素等；与原来的简短提示词相比更接近海报/ChatGPT 类产品的效果），扩写失败会自动回退原提示词，可用 `IMAGE_PROMPT_ENHANCE=0` 关闭；
+- 参考图改图不做 LLM 扩写，会套用可配置模板（`IMAGE_EDIT_PROMPT_TEMPLATE`，默认“基于参考图进行修改：{prompt}。只改动上述要求修改的内容，参考图中未要求修改的主体、构图、位置和文字保持不变。”），仍建议在提示里写清“只改什么、保留什么”；图生图失败直接报错，不会把参考图描述拼成一条新 prompt 去绕过；
 - 画幅只通过接口的 `size` 参数控制（不写进 prompt）；默认给 2K 预设（如 3:4=1536×2048、16:9=2048×1152），不会使用 `size=auto`；命令前加 `4K`/`高清` 可单次切到 4K 预设（如 3:4=2480×3312）并使用 `quality=max`；引用参考图时按参考图比例选对应档位预设；
 - 改图走 `/images/edits` 并带 `complexity`：默认 `medium`（可用 `IMAGE_EDIT_COMPLEXITY` 调整），提示词要求文字、信息图、海报等时自动用 `high`；
 - 引用/附带图片时只使用原图；如果微信本地暂时只有缩略图，bot 会先打开会话触发微信下载原图并等待（默认最多 30 秒，`WEIXIN_FULL_IMAGE_WAIT_SECONDS`）；拿不到原图会报错，不会用缩略图凑合；
@@ -601,7 +604,7 @@ test -f /opt/wechat-agent/engineering-sandbox/daemon.heartbeat && echo "sandbox 
 
 **Q：生图结果文字很糊/内容不对？**
 - 先确认是不是引用了刚收到的微信图片；如果微信只下载了缩略图，等原图下载后再试；
-- 生图 prompt 原样发送；改图会套用可配置模板（见 8.2）。仍不理想时可在提示里明确“只改 X、保留 Y”，或把 `IMAGE_EDIT_PROMPT_TEMPLATE` 留空关闭模板。
+- 文生图默认会先用 LLM 扩写提示词（`IMAGE_PROMPT_ENHANCE=1`），简短提示词也能得到更完整的海报/画面；如想完全按原提示词出图，可设 `IMAGE_PROMPT_ENHANCE=0` 或把需求写得更具体。改图会套用可配置模板（见 8.2），仍不理想时可在提示里明确“只改 X、保留 Y”，或把 `IMAGE_EDIT_PROMPT_TEMPLATE` 留空关闭模板。
 
 **Q：`生文件` 一直失败/`engineering sandbox image missing`？**
 - 检查 `sudo systemctl status engineering-sandbox` 是否运行、`daemon.heartbeat` 是否存在；

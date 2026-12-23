@@ -2299,10 +2299,11 @@ class Bot:
                 reference = self._resolve_reference_image(job)
                 if reference:
                     log(f"reference image source={reference.get('source')} bytes={len(reference.get('data') or b'')}")
-                # Image generations keep the user's text unchanged; reference edits
-                # apply the configurable prompt template inside aisenyu.generate_image().
+                # Image handling (LLM prompt expansion, edit template, complexity)
+                # lives in aisenyu.generate_image(); pass the LLM for expansion.
                 path, meta = aisenyu.generate_image(
-                    prompt, self.env, FILES_BOT_DIR, base, log=log, reference_image=reference
+                    prompt, self.env, FILES_BOT_DIR, base, log=log,
+                    reference_image=reference, llm=self.llm,
                 )
             else:
                 reference = self._resolve_reference_image(job)

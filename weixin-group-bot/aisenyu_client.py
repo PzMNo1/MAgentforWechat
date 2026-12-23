@@ -23,6 +23,19 @@ DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE = (
     "基于参考图进行修改：{prompt}。只改动上述要求修改的内容，"
     "参考图中未要求修改的主体、构图、位置和文字保持不变。"
 )
+DEFAULT_IMAGE_PROMPT_ENHANCE = True
+IMAGE_PROMPT_ENHANCE_SYSTEM = (
+    "你是生图提示词优化器。把用户的简短生图需求扩写成一段可直接交给图像生成模型的中文提示词。\n"
+    "规则：\n"
+    "1. 完整保留用户要求的主题、风格和所有需要出现在画面中的文字；主标题文字必须逐字保留，不得改动。\n"
+    "2. 当需求是海报/党政风/宣传海报/节日海报/信息图/文字排版等类型时，补充完整的海报版式层次："
+    "主标题（书法或醒目字体，说明位置、颜色和质感）、1-3 行与主题一致的小字标语/副标题、印章/徽章/装饰元素、"
+    "远景/中景/近景元素、配色、光影与质感；可补充与主题一致的简短口号作为小字，但主标题不得改动。\n"
+    "3. 普通题材则补充主体细节、构图、光线、色彩、镜头、材质和氛围，不要无中生有地加入文字。\n"
+    "4. 画面中需要出现的文字用中文引号明确标出，并说明位置和字体风格。\n"
+    "5. 只输出优化后的提示词正文，不要解释、不要标题、不要 Markdown。\n"
+    "6. 长度控制在 180-400 个汉字。"
+)
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
@@ -474,7 +487,49 @@ def _normalize_image_resolution(value):
     return normalized if normalized in IMAGE_RESOLUTIONS else DEFAULT_IMAGE_RESOLUTION
 
 
-def generate_image(prompt, env, out_dir, filename_base, log=None, reference_image=None):
+def _image_prompt_enhance_enabled(env):
+    value = (env or {}).get("IMAGE_PROMPT_ENHANCE")
+    if value is None:
+        return DEFAULT_IMAGE_PROMPT_ENHANCE
+    return str(value).strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def enhance_image_prompt(prompt, llm, log=None):
+    """Expand a short generation prompt into a detailed image prompt via LLM."""
+    text = str(prompt or "").strip()
+    if not text or llm is None:
+        return ""
+    messages = [
+        {"role": "system", "content": IMAGE_PROMPT_ENHANCE_SYSTEM},
+        {"role": "user", "content": text},
+    ]
+    try:
+        result = llm.chat(
+            messages,
+            max_tokens=800,
+            temperature=0.4,
+            timeout=60,
+            web_tools=False,
+        )
+    except Exception as exc:
+        if log:
+            log(f"image prompt enhance failed: {exc}")
+        return ""
+    if isinstance(result, dict):
+        result = result.get("content") or ""
+    enhanced = str(result or "").strip()
+    enhanced = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", enhanced).strip()
+    enhanced = re.sub(r"^(?:优化后的?)?(?:生图|图像)?提示词\s*[：:]\s*", "", enhanced).strip()
+    if len(enhanced) < 20:
+        return ""
+    if len(enhanced) > 1200:
+        enhanced = enhanced[:1200].rstrip()
+    if log:
+        log(f"image prompt enhanced chars={len(text)}->{len(enhanced)} preview={enhanced[:80]!r}")
+    return enhanced
+
+
+def generate_image(prompt, env, out_dir, filename_base, log=None, reference_image=None, llm=None):
     api_key = env.get("IMAGE_API_KEY", "").strip()
     if not api_key:
         raise AISenyuError("IMAGE_API_KEY is missing")
@@ -499,6 +554,10 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         edit_template = env.get("IMAGE_EDIT_PROMPT_TEMPLATE", DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE)
         final_prompt = _apply_image_edit_template(final_prompt, edit_template)
         complexity = _select_image_edit_complexity(prompt_text, env)
+    elif _image_prompt_enhance_enabled(env):
+        enhanced = enhance_image_prompt(final_prompt, llm, log=log)
+        if enhanced:
+            final_prompt = enhanced
     size = prepared["size"]
     aspect = prepared.get("aspect") or {}
     aspect_label = f"{aspect.get('ratio')}({aspect.get('orientation')})" if aspect else "-"
@@ -595,6 +654,7 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         "complexity": complexity,
         "tier": resolution,
         "hd": hd_mode,
+        "prompt_enhanced": bool(not reference_image and final_prompt != prepared["prompt"]),
         "resolution": payload.get("resolution") or "",
         "aspect": aspect_label,
         "aspect_source": prepared.get("source") or "",
