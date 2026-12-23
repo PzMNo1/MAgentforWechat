@@ -14,8 +14,8 @@ import urllib.request
 DEFAULT_IMAGE_BASE = "https://api.aisenyu.com/v1"
 DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst"
 DEFAULT_IMAGE_SIZE = ""
-DEFAULT_IMAGE_QUALITY = "high"
-DEFAULT_IMAGE_RESOLUTION = "2k"
+DEFAULT_IMAGE_QUALITY = "max"
+DEFAULT_IMAGE_RESOLUTION = "4k"
 DEFAULT_IMAGE_HD_RESOLUTION = "4k"
 DEFAULT_IMAGE_HD_QUALITY = "max"
 DEFAULT_IMAGE_EDIT_COMPLEXITY = "medium"
@@ -41,7 +41,7 @@ IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
 IMAGE_COMPLEXITIES = {"low", "medium", "high"}
 IMAGE_RESOLUTIONS = {"2k", "4k"}
-# 默认 2K 画幅预设（长边约 2048，宽高均为 16 的倍数，满足上游像素约束）。
+# 2K 画幅预设（长边约 2048，宽高均为 16 的倍数，满足上游像素约束；可设 IMAGE_RESOLUTION=2k 使用）。
 IMAGE_ASPECT_PRESETS = {
     "9:16": {"ratio": "9:16", "width": 1152, "height": 2048, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 1536, "height": 2048, "orientation": "竖版"},
@@ -49,7 +49,7 @@ IMAGE_ASPECT_PRESETS = {
     "4:3": {"ratio": "4:3", "width": 2048, "height": 1536, "orientation": "横版"},
     "16:9": {"ratio": "16:9", "width": 2048, "height": 1152, "orientation": "横版"},
 }
-# 4K 高清模式预设（与 www.paomian233.com 生图模式的高清画幅一致）。
+# 4K 画幅预设（默认；与 www.paomian233.com 生图模式的高清画幅一致）。
 IMAGE_ASPECT_PRESETS_4K = {
     "9:16": {"ratio": "9:16", "width": 2160, "height": 3840, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 2480, "height": 3312, "orientation": "竖版"},

@@ -243,8 +243,8 @@ IMAGE_API_KEY=你的图片APIKey
 IMAGE_BASE_URL=https://api.aisenyu.com/v1
 IMAGE_MODEL=gpt-image-2.6-sunburst
 IMAGE_SIZE=
-IMAGE_QUALITY=high
-IMAGE_RESOLUTION=2k
+IMAGE_QUALITY=max
+IMAGE_RESOLUTION=4k
 IMAGE_EDIT_COMPLEXITY=medium
 IMAGE_PROMPT_ENHANCE=1
 # 改图提示词模板，必须包含 {prompt}；留空可关闭
@@ -266,8 +266,8 @@ sudo chmod 600 /opt/wechat-agent/weixin-group-bot/aisenyu.env
 | `IMAGE_BASE_URL` / `VIDEO_BASE_URL` | 服务地址，兼容 OpenAI `/images/*` 格式即可 |
 | `IMAGE_MODEL` / `VIDEO_MODEL` | 使用的模型；保持默认即可 |
 | `IMAGE_SIZE` | 留空让 bot 自动选画幅/尺寸；也可填固定尺寸如 `1024x1024` |
-| `IMAGE_QUALITY` | 图片质量档，默认 `high` |
-| `IMAGE_RESOLUTION` | 默认尺寸档：`2k`（默认）或 `4k`；群命令前加 `4K`/`高清` 可单次切到 4K 高清模式（固定 `quality=max`） |
+| `IMAGE_QUALITY` | 图片质量档，默认 `max`（可选 `auto` / `low` / `medium` / `high` / `xhigh` / `max`） |
+| `IMAGE_RESOLUTION` | 默认尺寸档：`4k`（默认）或 `2k`；默认即 4K 预设；群命令前加 `4K`/`高清` 仍可用（开头的开关词会从提示词中移除，并固定 `4k` + `quality=max`） |
 | `IMAGE_EDIT_COMPLEXITY` | 改图默认复杂度：`low` / `medium` / `high`，默认 `medium`；提示词要求文字、信息图、海报等时自动用 `high` |
 | `IMAGE_EDIT_PROMPT_TEMPLATE` | 改图提示词模板，必须包含 `{prompt}`；留空可关闭，默认只改动要求内容、其余保持不变 |
 | `IMAGE_PROMPT_ENHANCE` | 文生图是否先用 LLM 扩写提示词，默认 `1`；设为 `0` 关闭（参考图改图不做扩写） |
@@ -477,7 +477,7 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 
 > `生图 一只在海边骑自行车的鹈鹕，胶片感`
 >
-> 高清模式（单次）：`生图 4K 一只在海边骑自行车的鹈鹕，胶片感` 或 `生图 高清 ...`（4K 预设 + `quality=max`；开头的 `4K`/`高清` 会从提示词里去掉）
+> 默认即 4K 预设 + `quality=max`；也可在命令前加 `4K`/`高清`（如 `生图 4K 一只在海边骑自行车的鹈鹕，胶片感`，开头的开关词会从提示词中移除）
 
 带参考图/引用图片：
 
@@ -487,7 +487,7 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 - 生图命令和 `生视频`/`生文件` 一样，**不用 @**；如果 @ 机器人并写 `生图...`，它只会提示你“直接发送以「生图」开头的消息”；
 - 文生图（无参考图）默认会先用 LLM 把简短需求扩写成更完整的提示词（保留用户要求的主题和文字，补充构图、光影、版式、元素等；与原来的简短提示词相比更接近海报/ChatGPT 类产品的效果），扩写失败会自动回退原提示词，可用 `IMAGE_PROMPT_ENHANCE=0` 关闭；
 - 参考图改图不做 LLM 扩写，会套用可配置模板（`IMAGE_EDIT_PROMPT_TEMPLATE`，默认“基于参考图进行修改：{prompt}。只改动上述要求修改的内容，参考图中未要求修改的主体、构图、位置和文字保持不变。”），仍建议在提示里写清“只改什么、保留什么”；图生图失败直接报错，不会把参考图描述拼成一条新 prompt 去绕过；
-- 画幅只通过接口的 `size` 参数控制（不写进 prompt）；默认给 2K 预设（如 3:4=1536×2048、16:9=2048×1152），不会使用 `size=auto`；命令前加 `4K`/`高清` 可单次切到 4K 预设（如 3:4=2480×3312）并使用 `quality=max`；引用参考图时按参考图比例选对应档位预设；
+- 画幅只通过接口的 `size` 参数控制（不写进 prompt）；默认给 4K 预设（9:16=2160×3840、3:4=2480×3312、1:1=2880×2880、4:3=3312×2480、16:9=3840×2160）并使用 `quality=max`，不会使用 `size=auto`；需要更快的 2K 档可把 `IMAGE_RESOLUTION=2k`、`IMAGE_QUALITY=high`；引用参考图时按参考图比例选对应档位预设；
 - 改图走 `/images/edits` 并带 `complexity`：默认 `medium`（可用 `IMAGE_EDIT_COMPLEXITY` 调整），提示词要求文字、信息图、海报等时自动用 `high`；
 - 引用/附带图片时只使用原图；如果微信本地暂时只有缩略图，bot 会先打开会话触发微信下载原图并等待（默认最多 30 秒，`WEIXIN_FULL_IMAGE_WAIT_SECONDS`）；拿不到原图会报错，不会用缩略图凑合；
 - 生成结果会发回发起命令的群。
