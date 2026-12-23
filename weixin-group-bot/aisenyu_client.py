@@ -41,6 +41,8 @@ IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
 IMAGE_COMPLEXITIES = {"low", "medium", "high"}
 IMAGE_RESOLUTIONS = {"2k", "4k"}
 IMAGE_OUTPUT_FORMATS = {"png", "jpeg", "webp", "gif", "svg"}
+IMAGE_MODERATIONS = {"auto", "low"}
+DEFAULT_IMAGE_MODERATION = "low"
 # 2K 画幅预设（长边约 2048，宽高均为 16 的倍数，满足上游像素约束；可设 IMAGE_RESOLUTION=2k 使用）。
 IMAGE_ASPECT_PRESETS = {
     "9:16": {"ratio": "9:16", "width": 1152, "height": 2048, "orientation": "竖版"},
@@ -468,6 +470,9 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
     output_format = (env.get("IMAGE_OUTPUT_FORMAT") or "").strip().lower()
     if output_format not in IMAGE_OUTPUT_FORMATS:
         output_format = ""
+    moderation = (env.get("IMAGE_MODERATION") or DEFAULT_IMAGE_MODERATION).strip().lower()
+    if moderation not in IMAGE_MODERATIONS:
+        moderation = DEFAULT_IMAGE_MODERATION
     prompt_text = str(prompt or "").strip()
     resolution = _normalize_image_resolution(env.get("IMAGE_RESOLUTION") or DEFAULT_IMAGE_RESOLUTION)
     quality = _normalize_image_quality(env.get("IMAGE_QUALITY") or DEFAULT_IMAGE_QUALITY)
@@ -495,6 +500,7 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         "size": size,
         "n": 1,
         "quality": quality,
+        "moderation": moderation,
     }
     if output_format:
         payload["output_format"] = output_format
@@ -520,13 +526,13 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
             if log:
                 log(
                     f"image edit request model={model} size={size} quality={quality} complexity={complexity} "
-                    f"format={output_format or 'default'} "
+                    f"format={output_format or 'default'} moderation={moderation} "
                     f"tier={resolution} resolution={payload.get('resolution') or '-'} aspect={aspect_label} "
                     f"source={prepared.get('source')} reference={ref_mime} prompt={final_prompt[:80]!r}"
                 )
     if log and not (reference_image and payload.get("images")):
         log(
-            f"image request model={model} size={size} quality={quality} format={output_format or 'default'} tier={resolution} "
+            f"image request model={model} size={size} quality={quality} format={output_format or 'default'} moderation={moderation} tier={resolution} "
             f"resolution={payload.get('resolution') or '-'} aspect={aspect_label} source={prepared.get('source')} "
             f"prompt={final_prompt[:80]!r}"
         )
@@ -584,6 +590,7 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         "quality": quality,
         "complexity": complexity,
         "output_format": output_format or "png",
+        "moderation": moderation,
         "tier": resolution,
         "hd": False,
         "prompt_enhanced": bool(not reference_image and final_prompt != prepared["prompt"]),

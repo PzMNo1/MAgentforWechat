@@ -246,6 +246,7 @@ IMAGE_SIZE=
 IMAGE_QUALITY=max
 IMAGE_RESOLUTION=4k
 IMAGE_OUTPUT_FORMAT=png
+IMAGE_MODERATION=low
 IMAGE_EDIT_COMPLEXITY=high
 IMAGE_PROMPT_ENHANCE=1
 # 改图提示词模板，必须包含 {prompt}；留空可关闭
@@ -270,6 +271,7 @@ sudo chmod 600 /opt/wechat-agent/weixin-group-bot/aisenyu.env
 | `IMAGE_QUALITY` | 图片质量档，默认 `max`（可选 `auto` / `low` / `medium` / `high` / `xhigh` / `max`） |
 | `IMAGE_RESOLUTION` | 默认尺寸档：`4k`（默认）或 `2k`；默认即 4K 预设；需要更快的 2K 档可同时设 `IMAGE_QUALITY=high` |
 | `IMAGE_OUTPUT_FORMAT` | 输出格式：`png`（留空默认）/ `jpeg` / `webp` / `gif` / `svg`；`jpeg` 体积更小 |
+| `IMAGE_MODERATION` | 上游内容审核档：`low`（默认，最宽松）/ `auto`；只是传给图片服务的参数，不是本地拦截 |
 | `IMAGE_EDIT_COMPLEXITY` | 改图默认复杂度：`low` / `medium` / `high`，默认 `high`（代码默认值）；可按需改低 |
 | `IMAGE_EDIT_PROMPT_TEMPLATE` | 改图提示词模板（可选），必须包含 `{prompt}`；留空即关闭，默认关闭（改图提示词原样发送） |
 | `IMAGE_PROMPT_ENHANCE` | 文生图是否先用 LLM 扩写提示词，默认 `0`（关闭，原样发送）；设为 `1` 开启（参考图改图不做扩写） |
