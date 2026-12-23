@@ -8,7 +8,7 @@
 - 识别 `生图 ...`、`生视频 ...`、`生文件 ...` 命令并自动执行；
 - 读取群里的图片、视频、文件、文章链接和**视频号引用**；
 - 在多个微信群里同时工作，每个群有独立上下文和 7 天记忆；
-- 把长任务交给 Ciphertool 的 DSH 沙箱执行，完成后自动把 HTML/文档/代码等交付物发回群里。
+- 把长任务交给本仓库自带的共享工程沙箱（DSH headless worker + Docker）执行，完成后自动把 HTML/文档/代码等交付物发回群里。
 
 > 文中默认安装目录是 `/opt/wechat-agent`，运行用户是 `wxbot`；你可以按自己的习惯修改路径，但需要同步修改 systemd 单元和 `.env` 里的路径。作者线上实际路径是 `/srv/wxbot/...`。
 
@@ -35,8 +35,8 @@
 │                │                                             │
 │                ├─► AISenyu 图片/视频 API                        │
 │                ├─► DeepSeek 聊天 API                           │
-│                ├─► Ciphertool 后端（工程任务队列）              │
-│                │        └─► DSH 沙箱 worker（ciphertool/）     │
+│                ├─► engineering-sandbox daemon（本仓库，文件队列）│
+│                │        └─► DSH headless worker（Docker 沙箱）  │
 │                └─► wechat-media-bridge（root 媒体解密/引用）    │
 │                                                              │
 │  superagent/（可选）——魔改版 DSH Superagent，接 GitHub/微信    │
@@ -48,8 +48,7 @@
 | 组件 | 位置 | 用途 |
 |---|---|---|
 | `weixin-runtime` | <https://github.com/PzMNo1/weixin-runtime> | Linux 微信桌面 + MCP（独立部署，MIT） |
-| `PzMCiphertool` | <https://github.com/PzMNo1/PzMCiphertool> | Ciphertool 后端/前端；可选装，但 `生文件` 需要 |
-| 本仓库 `MAgentforWechat` | 当前仓库 | 群 bot、媒体桥、部署脚本、Superagent 魔改快照、沙箱 worker |
+| 本仓库 `MAgentforWechat` | 当前仓库 | 群 bot、媒体桥、部署脚本、Superagent 魔改快照、工程沙箱 worker/daemon |
 | AISenyu API | 按你的账号/服务商 | 图片/视频生成 |
 | DeepSeek API / OpenAI-compatible API | 按你的账号/服务商 | 聊天、看图、`生文件` 的 agent 推理 |
 
@@ -63,7 +62,7 @@
 
 - Ubuntu 22.04 或 24.04（其他现代 Linux 也可，命令需自己换算）；
 - 2 核 4GB 内存起步；要跑 `生文件` 的 DSH 沙箱建议 4 核 8GB+；
-- 至少 30GB 磁盘（Linux 微信、日志、生成图片/视频、Ciphertool 工单目录会占用空间）；
+- 至少 30GB 磁盘（Linux 微信、日志、生成图片/视频、工程沙箱任务目录会占用空间）；
 - 能访问 GitHub、Docker Hub/GHCR、PyPI/npm、DeepSeek API、AISenyu API；
 - 有公网访问需求时，建议通过 SSH 隧道或 HTTPS 反向代理访问，不要把明文 MCP/微信界面直接裸奔在公网。
 
@@ -74,7 +73,6 @@
 | 聊天 / 看图 / `生文件` 推理 | `OPENAI_API_KEY`（DeepSeek 或其他 OpenAI-compatible Key） | DeepSeek 开放平台等 |
 | 生图 / 生视频 | `IMAGE_API_KEY`、`VIDEO_API_KEY`（通常可共用一个 AISenyu Key） | AISenyu 账号后台 |
 | 微信机器人 | 一个 Linux 微信登录账号（建议用小号，遵守微信平台规则） | 手机微信扫码 |
-| `生文件`（可选） | Ciphertool 后端账号密码（`DEV_LOGIN_ACCOUNT/PASSWORD`） | 启动 Ciphertool 后初始化/登录页获取 |
 | Superagent（可选） | GitHub Token / 飞书应用等 | 见 `superagent/SETUP.md` |
 
 **不要把真实 Key 写进 Git。** 本教程所有配置都放在服务器本地的 `*.env` 文件中，权限设为 `600`。
@@ -100,7 +98,7 @@ sudo apt-get install -y \
 - `python3-cryptography` 给媒体桥解密微信图片/视频用；
 - `python3-pil` 给图片裁剪辅助用；
 - `ffmpeg` 给视频帧和视频号封面处理用；
-- Java 17 / Maven / Redis 只有运行 `PzMCiphertool` 时才需要。
+- Java 17 / Maven / Redis 不是群机器人的必需依赖。
 
 ### 2.2 安装 Docker
 
@@ -110,16 +108,17 @@ sudo systemctl enable --now docker
 sudo docker run --rm hello-world
 ```
 
-把运行用户加入 Docker 组（`生文件` 的 Ciphertool 后端需要调 Docker 沙箱；注意 docker 组等同 root 权限）：
+把工程沙箱 daemon 的运行用户加入 Docker 组（下面以 `ubuntu` 为例；注意 docker 组等同 root 权限，群 bot 本身不需要 Docker 权限）：
 
 ```bash
-sudo usermod -aG docker wxbot 2>/dev/null || true
+sudo groupadd -f docker
+sudo usermod -aG docker ubuntu 2>/dev/null || true
 ```
 
-### 2.3 安装 Node.js 22 和 pnpm（`生文件` / Superagent 需要）
+### 2.3 安装 Node.js 24 和 pnpm（`生文件` / Superagent 需要）
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt-get install -y nodejs
 sudo corepack enable
 sudo corepack prepare pnpm@latest --activate
@@ -128,7 +127,7 @@ node -v && pnpm -v
 
 ### 2.4 创建运行用户和目录
 
-`wxbot` 用来运行群机器人和 Ciphertool（媒体桥和 root-exec 需要 root，单独用 systemd 以 root 运行）：
+`wxbot` 用来运行群机器人（`ubuntu` 运行工程沙箱 daemon；媒体桥和 root-exec 需要 root，单独以 systemd 运行）：
 
 ```bash
 sudo useradd -r -m -d /home/wxbot -s /bin/bash wxbot
@@ -224,11 +223,10 @@ sudo -u wxbot git clone https://github.com/PzMNo1/MAgentforWechat.git /opt/wecha
 ├── LICENSE
 ├── weixin-group-bot/          # 群机器人
 ├── wechat-media-bridge/       # root 媒体桥
-├── ciphertool/agentworker/    # 工程沙箱 worker + headless profile
+├── engineering-sandbox/       # 共享工程沙箱 daemon + worker + headless profile
 ├── deploy/                    # systemd/root-exec
 ├── superagent/                # 可选：DSH Superagent 微信魔改版
 ├── weixin-runtime/            # 第 3 步创建的微信运行时挂载目录
-└── PzMCiphertool/             # 第 6 步可选：Ciphertool
 ```
 
 ---
@@ -270,27 +268,19 @@ sudo chmod 600 /opt/wechat-agent/weixin-group-bot/aisenyu.env
 
 > 现在 `prepare_image_request()` **不会改写你的文字**，只根据参考图/提示词选择接口的 `size`；用户发什么 prompt 就传什么。
 
-### 5.2 `paomian.env` — 聊天 / Ciphertool 登录
+### 5.2 `paomian.env` — 聊天 / DeepSeek
 
 ```bash
 sudo -u wxbot tee /opt/wechat-agent/weixin-group-bot/paomian.env >/dev/null <<'EOF'
 OPENAI_API_KEY=你的DeepSeek或OpenAI兼容Key
 OPENAI_BASE_URL=https://api.deepseek.com/v1
 OPENAI_MODEL=deepseek-flash
-
-# 只有 生文件 需要 Ciphertool：
-CIPHERTOOL_API_BASE=http://127.0.0.1:8080
-DEV_LOGIN_ACCOUNT=你的Ciphertool开发登录账号
-DEV_LOGIN_PASSWORD=你的Ciphertool开发登录密码
-FEEDBACK_AUTHOR_ACCOUNT=可选，作者/管理员手机号
-AGENT_ENGINEERING_ALLOWED_ACCOUNTS=可选，允许跑工程任务的账号列表
 EOF
 sudo chmod 600 /opt/wechat-agent/weixin-group-bot/paomian.env
 ```
 
 - `OPENAI_API_KEY` 用来聊天、看图、`生文件` 时理解需求；支持任意 OpenAI-compatible `/v1` 地址。
-- `DEV_LOGIN_ACCOUNT/PASSWORD` 是 Ciphertool 的开发登录账号（不是你的微信账号），参见第 6 步。
-- 如果不用 `生文件`，可以先不启动 Ciphertool，只保留 `OPENAI_*` 三行即可。
+- `生文件` 的 DeepSeek 连接配置单独放在第 6 步的 `engineering-sandbox/engineering.env`（同样用这一段 Key 即可），不需要额外的账号登录。
 
 ### 5.3 `bot.env` — 监听哪些群、机器人身份
 
@@ -317,6 +307,7 @@ WEIXIN_BOT_MENTION_NAMES=群助手（AI版）,机器人昵称
 WEIXIN_BOT_TOKEN_FILE=/opt/wechat-agent/weixin-runtime/api-token
 WEIXIN_BOT_MCP_BASE=http://127.0.0.1:3000
 WEIXIN_BOT_FILES_DIR=/opt/wechat-agent/weixin-runtime/files/bot
+WEIXIN_BOT_ENG_SANDBOX_DIR=/opt/wechat-agent/engineering-sandbox
 
 # 图生图只使用原图：微信只缓存缩略图时最多等待原图下载的秒数
 WEIXIN_FULL_IMAGE_WAIT_SECONDS=30
@@ -342,109 +333,76 @@ WECHAT_FFMPEG_BIN=/usr/bin/ffmpeg
 
 ---
 
-## 6. 安装 Ciphertool（可选，但 `生文件` 必须）
+## 6. 安装共享工程沙箱（`生文件`）
 
-`生文件` 由 Ciphertool 后端的工程任务接口驱动，执行器在 DSH + Docker 沙箱里跑。完整前后端在独立公开仓库：
+`生文件` 使用本仓库自带的 `engineering-sandbox/`：一个独立的本地 daemon 把任务放进每任务独立目录，再用 `agentworker/sandbox-run.sh` 调 Docker 启动隔离沙箱，在沙箱里运行共享的 DSH headless worker（默认 `deepseek-flash`，推理档 `max`）并回收交付物。
 
-<https://github.com/PzMNo1/PzMCiphertool>
+**不需要额外安装其他工程服务，也不需要额外账号登录。** 沙箱 worker 使用的是共享的 DSH headless 引擎；本仓库里的 `engineering-sandbox/` 是自包含实现，不依赖外部站点服务。
 
 > 只使用聊天 / 生图 / 生视频时，可以跳过本节。
 
-### 6.1 拉取并启动 Ciphertool
+### 6.1 确认 Docker 用户
+
+第 2.2 步已把 `ubuntu` 加入 docker 组。工程沙箱 daemon 以该用户运行；群机器人本身不加 docker 组，只通过文件队列提交任务。
+
+### 6.2 构建沙箱镜像
 
 ```bash
-sudo -u wxbot git clone https://github.com/PzMNo1/PzMCiphertool.git \
-  /opt/wechat-agent/PzMCiphertool
-sudo systemctl enable --now redis-server
-```
-
-配置 `/opt/wechat-agent/PzMCiphertool/.env`（参考其 README；下面是最小常用项）：
-
-```bash
-sudo -u wxbot tee /opt/wechat-agent/PzMCiphertool/.env >/dev/null <<'EOF'
-# LLM（聊天/推理，OpenAI 兼容）
-OPENAI_API_KEY=你的DeepSeek或OpenAI兼容Key
-OPENAI_BASE_URL=https://api.deepseek.com/v1
-OPENAI_MODEL=deepseek-flash
-
-# 图片/视频生成（Ciphertool 网页里的生图/生视频才需要）
-IMAGE_API_KEY=可留空则回退到OPENAI_API_KEY
-IMAGE_BASE_URL=https://api.aisenyu.com/v1
-IMAGE_MODEL=gpt-image-2.6-sunburst
-IMAGE_QUALITY=max
-VIDEO_API_KEY=可留空回退到IMAGE_API_KEY
-VIDEO_BASE_URL=https://api.aisenyu.com/v1
-VIDEO_MODEL=muse-video-2
-
-# 手机号/短信登录（不用网页登录可留空；具体含义见 PzMCiphertool README）
-ALIYUN_ACCESS_KEY_ID=
-ALIYUN_ACCESS_KEY_SECRET=
-ALIYUN_SMS_SIGN_NAME=
-ALIYUN_SMS_TEMPLATE_CODE=
-FEEDBACK_AUTHOR_ACCOUNT=可选，作者/管理员手机号
-API_ROUTER_PAYMENT_REVIEWER_EMAILS=可选，支付审核员邮箱
-EOF
-sudo chmod 600 /opt/wechat-agent/PzMCiphertool/.env
-```
-
-编译并后台运行后端（端口 `8080`；可以放进 tmux 或自行写 systemd）：
-
-```bash
-cd /opt/wechat-agent/PzMCiphertool/backendcipher
-sudo -u wxbot mvn clean package -DskipTests
-sudo -u wxbot nohup java -jar target/ciphertool-backend-1.0.0.jar \
-  >/opt/wechat-agent/PzMCiphertool/backend.log 2>&1 &
-# 健康检查
-curl -fsS http://127.0.0.1:8080/api/auth/health
-```
-
-需要网页界面时启动旧前端（端口 `5500`）：
-
-```bash
-cd /opt/wechat-agent/PzMCiphertool/frontendciphertool
-sudo -u wxbot nohup npx -y http-server -p 5500 -c-1 --cors \
-  >/opt/wechat-agent/PzMCiphertool/frontend.log 2>&1 &
-```
-
-在网页 `http://localhost:5500` 注册/登录一个 Ciphertool 账号；把账号密码填到第 5.2 步 `paomian.env` 的 `DEV_LOGIN_ACCOUNT/DEV_LOGIN_PASSWORD`。
-
-### 6.2 安装工程任务沙箱 worker
-
-把本仓库的 `ciphertool/agentworker/` 放进 Ciphertool 的 `backendcipher/agentworker/`（本仓库的 `run-engineering-job.js`、`sandbox-run.sh` 等覆盖同名文件）：
-
-```bash
-sudo cp -a /opt/wechat-agent/ciphertool/agentworker/* \
-  /opt/wechat-agent/PzMCiphertool/backendcipher/agentworker/
-sudo chown -R wxbot:wxbot /opt/wechat-agent/PzMCiphertool/backendcipher/agentworker
-```
-
-构建沙箱镜像：
-
-```bash
-cd /opt/wechat-agent/PzMCiphertool/backendcipher/agentworker
+cd /opt/wechat-agent/engineering-sandbox/agentworker
 sudo docker build -f Dockerfile.sandbox -t engineering-sandbox:24.04 .
 ```
 
-安装 DSH runtime + headless profile + Python 交付物工具链：
+### 6.3 安装 DSH runtime、headless profile 与交付物工具链
+
+先安装 Node.js 24 和全局 DSH（见第 2.3 步），再安装工程沙箱运行环境：
 
 ```bash
-# 全局安装 DSH（Node 22）；找到 npm 全局 prefix（一般是 /usr/local）
-sudo npm install -g @deepseek-ai/dsh@latest
-npm root -g    # 输出应为 /usr/local/lib/node_modules 或 nvm 对应的 lib/node_modules；其上一级就是 runtime 目录
-```
-
-```bash
-cd /opt/wechat-agent/PzMCiphertool/backendcipher/agentworker
+cd /opt/wechat-agent/engineering-sandbox/agentworker
 # 注意：这个目录下必须存在 lib/node_modules/@deepseek-ai/dsh/lib/bin.js
-sudo -u wxbot env \
+sudo -u ubuntu env \
   DSH_RUNTIME_SOURCE=/usr/local \
-  DSH_PROFILE_SOURCE=/opt/wechat-agent/ciphertool/agentworker/headless-profile \
+  DSH_PROFILE_SOURCE=/opt/wechat-agent/engineering-sandbox/agentworker/headless-profile \
   sh install-engineering-runtime.sh
 ```
 
-> `headless-profile/` 是本仓库提供的 DSH headless profile（默认 `deepseek-flash`、推理档 `max`）。如果你自己的 DSH 安装位置不同，把 `DSH_RUNTIME_SOURCE` 换成实际 `lib/node_modules/...` 的上一级目录。
+> 如果 `npm root -g` 不是 `/usr/local`（例如用了 nvm），把 `DSH_RUNTIME_SOURCE` 换成 `npm root -g` 的上一级目录。`headless-profile/` 是本仓库提供的 DSH headless profile。
 
-启动（或重启）Ciphertool 后端，让工程沙箱配置生效。默认 `agent.engineering.sandbox=true`，调用 `sandbox-run.sh` 启动 `engineering-sandbox:24.04` 容器；所以 Ciphertool 后端运行用户 `wxbot` 需要有 Docker 权限（第 2.2 步）。重启后端后，在 Ciphertool 网页里登录一次确认账号可用。
+### 6.4 配置沙箱环境与 systemd
+
+创建 `/opt/wechat-agent/engineering-sandbox/engineering.env`（权限 600，属主 `ubuntu`）：
+
+```bash
+sudo -u ubuntu tee /opt/wechat-agent/engineering-sandbox/engineering.env >/dev/null <<'EOF'
+ENGINEERING_SANDBOX_ROOT=/opt/wechat-agent/engineering-sandbox
+ENGINEERING_SANDBOX_IMAGE=engineering-sandbox:24.04
+ENGINEERING_MODEL=deepseek-flash
+DEEPSEEK_API_KEY=你的DeepSeek API Key
+ENGINEERING_SANDBOX_CONCURRENCY=1
+PATH=/opt/wechat-agent/engineering-sandbox/agentworker/runtime/venv/bin:/usr/local/bin:/usr/bin:/bin
+EOF
+sudo chmod 600 /opt/wechat-agent/engineering-sandbox/engineering.env
+sudo chown ubuntu:ubuntu /opt/wechat-agent/engineering-sandbox/engineering.env
+# daemon 需要对根目录（heartbeat）、queue 和 jobs 可写；bot 用户需要对 queue 可写
+sudo chown -R ubuntu:ubuntu /opt/wechat-agent/engineering-sandbox
+sudo chmod 777 /opt/wechat-agent/engineering-sandbox/queue
+sudo chmod -R a+rX /opt/wechat-agent/engineering-sandbox/agentworker
+```
+
+安装并启动 daemon（默认以 `ubuntu` 运行；如果你的 Docker 用户不同，修改 unit 里的 `User/Group/SupplementaryGroups` 和 `WorkingDirectory`）：
+
+```bash
+sudo cp /opt/wechat-agent/engineering-sandbox/daemon/engineering-sandbox.service \
+  /etc/systemd/system/engineering-sandbox.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now engineering-sandbox.service
+sudo systemctl status engineering-sandbox --no-pager
+```
+
+说明：
+- 不要设置 `DEEPSEEK_BASE_URL=https://api.deepseek.com/v1`：DSH 的 `deepseek-official` provider 默认走官方 Anthropic 兼容端点，覆盖成 `/v1` 会导致 404。留空使用内置地址即可。
+- bot 只通过 `/opt/wechat-agent/engineering-sandbox/queue/` 写请求，daemon 负责启动沙箱、维护 `jobs/<id>/state.json` 和 `deliverables/`；不需要开放 HTTP 端口。
+- 如果修改了 `bot.env` 里的 `WEIXIN_BOT_ENG_SANDBOX_DIR`，确保指向同一个根目录，且 bot 用户可读写 `queue/`。
+- 首次使用或重启后在 `journalctl -u engineering-sandbox -f` 里应看到 heartbeat 和任务日志；`daemon.heartbeat` 文件存在表示 daemon 活着。
 
 ---
 
@@ -537,9 +495,9 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 
 > `生文件 参考这张图片，做一个 three.js 的 3D 动画页面，完成后把 html 发出来`
 
-支持的引用类型：图片、文件、链接、视频号；任务提交到 Ciphertool 后端，由 DSH agent 在 Docker 沙箱里完成。完成后 bot 会自动把生成的 HTML/文档/压缩包等发回群里。任务运行期间可以在 Ciphertool 的 agent job 页面或机器人日志里看到进度。
+支持的引用类型：图片、文件、链接、视频号；任务提交到本机 `engineering-sandbox` daemon，由共享的 DSH headless worker 在 Docker 沙箱里完成。完成后 bot 会自动把生成的 HTML/文档/压缩包等发回群里。每次任务使用独立工作目录、`freshRequest=true`，不继承群聊历史和旧文件。
 
-如果服务器没有安装 Ciphertool/沙箱，`生文件` 会失败；请先完成第 6 步。
+如果服务器没有启动 `engineering-sandbox` 或未构建沙箱镜像，`生文件` 会失败；请先完成第 6 步。运行进度可看 `journalctl -u engineering-sandbox -f` 和机器人日志。
 
 ### 8.4.1 看视频 / 视频号
 
@@ -605,8 +563,9 @@ systemctl is-active weixin-group-bot wx-media-bridge
 tail -30 /opt/wechat-agent/weixin-group-bot/bot.log
 sudo journalctl -u weixin-group-bot -n 30 --no-pager
 
-# 4. Ciphertool（如果使用生文件）
-curl -fsS http://127.0.0.1:8080/api/auth/health
+# 4. 工程沙箱（如果使用生文件）
+systemctl is-active engineering-sandbox
+test -f /opt/wechat-agent/engineering-sandbox/daemon.heartbeat && echo "sandbox daemon ok"
 ```
 
 然后在群里依次测试：@聊天 → `生图 一只猫` → `生视频 一只猫走路` → `生文件 做一个 hello world 页面`。
@@ -633,18 +592,18 @@ curl -fsS http://127.0.0.1:8080/api/auth/health
 - 生图 prompt 现在原样发送；如果模型本身对特定提示理解不好，可以补充更明确的描述。
 
 **Q：`生文件` 一直失败/`engineering sandbox image missing`？**
-- 检查 Ciphertool 后端是否启动、`paomian.env` 登录账号是否正确；
+- 检查 `sudo systemctl status engineering-sandbox` 是否运行、`daemon.heartbeat` 是否存在；
+- 检查 `sudo journalctl -u engineering-sandbox -n 50 --no-pager` 和 `/opt/wechat-agent/engineering-sandbox/jobs/<id>/worker.log`；
 - 检查 `engineering-sandbox:24.04` 镜像是否构建：`sudo docker images | grep engineering-sandbox`；
-- 检查 `wxbot` 是否在 docker 组且有权限运行 docker；
-- 检查 DSH runtime 路径/ headless profile 是否安装成功（`agentworker/runtime/dsh/lib/node_modules/@deepseek-ai/dsh/lib/bin.js` 存在）；
-- 查看 `backendcipher` 的日志和 `agent-jobs/` 下对应工单的错误信息。
+- 检查 daemon 运行用户是否有 Docker 权限（第 6.1 步）；
+- 检查 DSH runtime 路径/ headless profile 是否安装成功（`agentworker/runtime/dsh/lib/node_modules/@deepseek-ai/dsh/lib/bin.js` 存在）。
 
 **Q：浏览器访问 Linux 微信不安全/打不开？**
 - 不要让 `3000` 明文端口暴露公网；使用 SSH 隧道 `ssh -L 3000:127.0.0.1:3000 -L 3001:127.0.0.1:3001 user@server`，或配置 HTTPS 反向代理；
 - 远程直连浏览器桌面需要 `https://服务器:3001`（自签证书）。
 
 **Q：API Key 放在哪里？会不会上传？**
-- 只放服务器本地的 `aisenyu.env`、`paomian.env`、`bot.env` 和 Ciphertool `.env`，权限 600；
+- 只放服务器本地的 `aisenyu.env`、`paomian.env`、`bot.env` 和 `engineering-sandbox/engineering.env`，权限 600；
 - 本仓库 `.gitignore` 排除了这些文件和登录态/日志/数据库，请不要 `git add -f`。
 
 **Q：如何查看/修改机器人监听群？**
@@ -673,10 +632,10 @@ sudo docker start weixin-runtime
 日志位置：
 - 群 bot：`/opt/wechat-agent/weixin-group-bot/bot.log`、`journalctl -u weixin-group-bot`
 - 媒体桥：`/opt/wechat-agent/weixin-group-bot/wxmedia_bridge.log`
-- Ciphertool：`/opt/wechat-agent/PzMCiphertool/backend.log`
+- 工程沙箱：`journalctl -u engineering-sandbox`、`/opt/wechat-agent/engineering-sandbox/jobs/<id>/worker.log`
 - 微信运行时：`docker logs -f weixin-runtime`
 
-备份建议：只备份你的 `*.env`、`aisenyu.env`、`paomian.env`、Ciphertool `.env`、`state.json`、`memory*.sqlite3` 和微信运行时 `config/`（注意都含敏感数据，妥善保管）。
+备份建议：只备份你的 `*.env`、`aisenyu.env`、`paomian.env`、`engineering-sandbox/engineering.env`、`state.json`、`memory*.sqlite3` 和微信运行时 `config/`（注意都含敏感数据，妥善保管）。
 
 ---
 
@@ -686,7 +645,7 @@ sudo docker start weixin-runtime
 - 微信账号登录和消息内容属于隐私数据，不要提交到公开仓库、不要发给不可信第三方。
 - API Key 泄露后立即到对应平台吊销/重置。
 - 使用 Linux 微信自动化操作有账号风控风险；请遵守微信平台规则，建议用小号测试，避免影响主账号。
-- Ciphertool 的工程任务会在沙箱容器里执行代码；不要把 MCP/后端端口暴露公网。
+- 工程沙箱会在 Docker 容器里执行代码；daemon 运行用户需要 Docker 权限，不要把 MCP/工程沙箱端口暴露公网。
 
 ---
 
@@ -695,7 +654,6 @@ sudo docker start weixin-runtime
 - 本仓库新增代码：MIT License，见 `LICENSE`；
 - `superagent/`：MIT，版权归 DeepSeek Harness Team，见 `superagent/LICENSE`；
 - `weixin-runtime`：MIT，<https://github.com/PzMNo1/weixin-runtime>；
-- `PzMCiphertool`：<https://github.com/PzMNo1/PzMCiphertool>（按该仓库的许可/说明使用）；
 - 详见 `NOTICE.md`、`docs/ARCHITECTURE.md`、`docs/SECURITY.md`。
 
 祝玩得开心；有问题可以在仓库提 Issue。

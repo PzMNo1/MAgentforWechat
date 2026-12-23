@@ -28,9 +28,9 @@
 |---|---|---|
 | `生图 ...` | 画幅/参考图/尺寸推断 → AISenyu `/images/generations` 或 `/images/edits` → 保存 PNG | 图片发送到来源群 |
 | `生视频 ...` | AISenyu 提交/轮询/下载视频 | 视频发送到来源群 |
-| `生文件 ...` | 解析引用图片/文件/链接 → 提交 Ciphertool `agent-jobs` → 轮询 → 下载交付物 | 文件发送到来源群 |
+| `生文件 ...` | 解析引用图片/文件/链接 → 写入本地 `engineering-sandbox/queue` → daemon 启动 DSH headless Docker 沙箱 → 轮询 → 下载交付物 | 文件发送到来源群 |
 
-工程任务在后端由 DSH（DeepSeek Harness）agent 在 Docker 沙箱里执行，模型 `deepseek-flash`，可用 bash/web_search/web_fetch/read_image 等工具；每个任务独立工作区。群 bot 只负责提交、轮询和发送交付物。
+工程任务由独立的 `engineering-sandbox` daemon 在本机队列中领取，在一次性 Docker 沙箱里用 DSH（DeepSeek Harness）headless agent 执行，模型 `deepseek-flash`，可用 bash/web_search/web_fetch/read_image 等工具；每个任务独立工作区、`freshRequest=true`，不继承群聊历史和旧文件。群 bot 只负责提交、轮询和发送交付物，不需要外部 Web 服务或账号登录。
 
 ## 4. @ 聊天与回复格式
 

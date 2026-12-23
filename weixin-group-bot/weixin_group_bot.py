@@ -28,6 +28,7 @@ from collections import deque
 from logging.handlers import RotatingFileHandler
 
 import aisenyu_client as aisenyu
+import engineering_sandbox_client as eng_sandbox_mod
 import group_memory
 import paomian_client as paomian
 
@@ -1071,7 +1072,7 @@ class Bot:
             logger.warning("paomian env unavailable: %s", exc)
             self.paomian_env = {}
         self.llm = paomian.DeepSeekClient(self.paomian_env) if self.paomian_env else None
-        self.cipher = paomian.CipherToolClient(self.paomian_env) if self.paomian_env else None
+        self.eng_sandbox = eng_sandbox_mod.EngineeringSandboxClient()
         self.mcp = McpClient()
         self.state = StateStore(STATE_FILE)
         self.ui = WeChatUI(self.mcp)
@@ -1976,15 +1977,6 @@ class Bot:
                     body = str(page.get("content") or "")
             except Exception as exc:
                 logger.info("DeepSeek fetch failed for %s: %s", url, exc)
-            if not body:
-                try:
-                    body = paomian.fetch_webpage_via_backend(url, timeout=60)
-                    if body and not title:
-                        match = re.search(r"^#\s+(.+)", body[:800], re.MULTILINE)
-                        if match:
-                            title = match.group(1).strip()
-                except Exception as exc:
-                    logger.info("backend webpage fetch failed for %s: %s", url, exc)
             if body:
                 parts.append(f"【参考链接】{title or url}\n{url}\n{body[:3500]}")
             else:
@@ -2744,8 +2736,8 @@ class Bot:
 
     def process_engineering_job(self, job):
         job_id = job["id"]
-        if self.cipher is None:
-            raise RuntimeError("Ciphertool client unavailable")
+        if self.eng_sandbox is None:
+            raise RuntimeError("Engineering sandbox client unavailable")
         prompt = job.get("text") or job.get("prompt") or ""
         chat_username = job.get("chat_username") or GROUP_USERNAME
         chat_name = job.get("chat_name") or self._group_name(chat_username)
@@ -2760,7 +2752,7 @@ class Bot:
         message_id = f"wechat_msg_{job_id}"
         context_msgs = []
         if not eng_job_id:
-            view = self.cipher.submit_engineering(
+            view = self.eng_sandbox.submit_engineering(
                 prompt,
                 context_msgs,
                 paomian.engineering_task_type(prompt),
@@ -2791,7 +2783,7 @@ class Bot:
         data = None
         while True:
             try:
-                data = self.cipher.get_job(eng_job_id, include_result=True) or {}
+                data = self.eng_sandbox.get_job(eng_job_id, include_result=True) or {}
             except Exception as exc:
                 logger.warning("[job %s] engineering poll error: %s", job_id, exc)
                 time.sleep(5)
@@ -2844,7 +2836,7 @@ class Bot:
                 os.makedirs(job_dir_host, exist_ok=True)
                 os.chmod(job_dir_host, 0o755)
                 dest = os.path.join(job_dir_host, name)
-                self.cipher.download_file(eng_job_id, api_name, dest)
+                self.eng_sandbox.download_file(eng_job_id, api_name, dest)
                 downloaded.append((name, dest))
                 logger.info("[job %s] downloaded deliverable %s (%s bytes)", job_id, name, os.path.getsize(dest))
             except Exception as exc:

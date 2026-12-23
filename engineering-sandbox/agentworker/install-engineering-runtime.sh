@@ -12,8 +12,8 @@ set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RUNTIME="$HERE/runtime"
-DSH_SOURCE="${DSH_RUNTIME_SOURCE:-/opt/wechat-agent/dsh/runtime/npm-global}"
-PROFILE_SOURCE="${DSH_PROFILE_SOURCE:-/opt/wechat-agent/dsh/profiles/headless}"
+DSH_SOURCE="${DSH_RUNTIME_SOURCE:-/usr/local}"
+PROFILE_SOURCE="${DSH_PROFILE_SOURCE:-$HERE/headless-profile}"
 
 mkdir -p "$RUNTIME"
 if [ ! -f "$RUNTIME/dsh/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then

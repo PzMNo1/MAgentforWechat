@@ -6,7 +6,6 @@
 aisenyu.env
 paomian.env
 *.session.json
-ciphertool-session.json
 api-token
 wxbot.env*
 
@@ -49,3 +48,8 @@ target/
 superagent/.artifacts/
 superagent/.lib-backup-pre-lifecycle/
 superagent/test-reverse.mjs
+engineering-sandbox/agentworker/runtime/
+engineering-sandbox/queue/
+engineering-sandbox/jobs/
+engineering-sandbox/daemon.heartbeat
+engineering-sandbox/engineering.env

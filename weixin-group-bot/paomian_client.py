@@ -8,17 +8,12 @@ import logging
 import os
 import re
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from deepseek_official import DeepSeekAPIError, DeepSeekOfficialClient, DeepSeekSafetyRefusal
 
 BOT_DIR = os.environ.get("WEIXIN_BOT_DIR", "/opt/wechat-agent/weixin-group-bot")
 ENV_FILE = os.path.join(BOT_DIR, "paomian.env")
-SESSION_FILE = os.path.join(BOT_DIR, "ciphertool-session.json")
-CIPHERTOOL_BASE = os.environ.get("CIPHERTOOL_API_BASE", "http://127.0.0.1:8080").rstrip("/")
 
 REFUSAL_TEXT = "抱歉，我不接受这类称呼或低俗角色扮演，请换个话题。"
 SAFETY_REFUSAL_TEXT = "抱歉，这个内容触发了内容安全限制，我无法继续回答。"
@@ -42,41 +37,6 @@ def load_env(path=ENV_FILE):
                 val = val[1:-1]
             values[key.strip()] = val
     return values
-
-
-def _post_json(url, payload, headers=None, timeout=40):
-    hdrs = {"Content-Type": "application/json"}
-    if headers:
-        hdrs.update(headers)
-    req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=hdrs, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:800]
-        raise RuntimeError(f"HTTP {exc.code}: {body}") from None
-    except Exception as exc:
-        raise RuntimeError(f"request failed: {exc}") from None
-    try:
-        return json.loads(raw)
-    except Exception:
-        raise RuntimeError(f"non-JSON response: {raw[:300]}") from None
-
-
-def fetch_webpage_via_backend(url, timeout=60):
-    """Fallback webpage fetch through the local Ciphertool crawler when DeepSeek Fetch is unavailable."""
-    try:
-        data = _post_json(
-            CIPHERTOOL_BASE + "/api/crawler/webpage",
-            {"url": url, "full_content": True},
-            timeout=timeout,
-        )
-    except Exception:
-        return ""
-    if not isinstance(data, dict) or not data.get("success"):
-        return ""
-    value = data.get("data")
-    return value if isinstance(value, str) else ""
 
 
 class DeepSeekClient:
@@ -549,127 +509,6 @@ def generate_chat_reply(
     return reply[:600]
 
 
-class CipherToolClient:
-    def __init__(self, env, base=CIPHERTOOL_BASE, session_file=SESSION_FILE):
-        self.base = base.rstrip("/")
-        self.account = (env.get("DEV_LOGIN_ACCOUNT") or "").strip()
-        self.password = (env.get("DEV_LOGIN_PASSWORD") or "").strip()
-        self.session_file = session_file
-        self._token = None
-
-    def _load_token(self):
-        if self._token:
-            return self._token
-        try:
-            with open(self.session_file, "r", encoding="utf-8") as fh:
-                token = (json.load(fh) or {}).get("token", "")
-            if token:
-                self._token = token
-                return token
-        except Exception:
-            pass
-        return self.login()
-
-    def login(self):
-        if not self.account or not self.password:
-            raise RuntimeError("DEV_LOGIN_ACCOUNT/DEV_LOGIN_PASSWORD missing")
-        data = _post_json(
-            self.base + "/api/auth/developer-login",
-            {"account": self.account, "password": self.password},
-            timeout=20,
-        )
-        token = ((data or {}).get("data") or {}).get("token", "")
-        if not token:
-            raise RuntimeError(f"developer login failed: {str(data)[:200]}")
-        self._token = token
-        try:
-            tmp = self.session_file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump({"token": token}, fh)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, self.session_file)
-        except Exception:
-            pass
-        return token
-
-    def _request(self, method, path, payload=None, *, timeout=40, raw=False, retry_auth=True):
-        token = self._load_token()
-        headers = {"Authorization": "Bearer " + token, "Accept": "application/json, */*"}
-        data = None
-        if payload is not None:
-            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = resp.read()
-        except urllib.error.HTTPError as exc:
-            if exc.code == 401 and retry_auth:
-                self._token = None
-                try:
-                    os.remove(self.session_file)
-                except OSError:
-                    pass
-                self.login()
-                return self._request(method, path, payload, timeout=timeout, raw=raw, retry_auth=False)
-            detail = exc.read().decode("utf-8", errors="replace")[:600]
-            raise RuntimeError(f"{method} {path} HTTP {exc.code}: {detail}") from None
-        except Exception as exc:
-            raise RuntimeError(f"{method} {path} failed: {exc}") from None
-        if raw:
-            return body
-        try:
-            parsed = json.loads(body.decode("utf-8", errors="replace"))
-        except Exception:
-            raise RuntimeError(f"{method} {path} non-JSON response: {body[:300]!r}") from None
-        if parsed.get("success") is False:
-            raise RuntimeError(f"{method} {path} failed: {parsed.get('message') or parsed.get('error') or 'unknown'}")
-        return parsed.get("data")
-
-    def submit_engineering(self, user_message, context_messages, task_type, chat_id, message_id,
-                           attachment_context="", reference_images=None, reference_files=None, fresh_request=False):
-        payload_obj = {
-            "userMessage": user_message,
-            "messages": context_messages or [],
-            "taskType": task_type or "auto",
-            "attachmentContext": str(attachment_context or "")[:20000],
-            "source": "wechat_group",
-            "freshRequest": bool(fresh_request),
-        }
-        if reference_images:
-            payload_obj["referenceImages"] = reference_images[:3]
-        if reference_files:
-            payload_obj["referenceFiles"] = reference_files[:3]
-        payload = {
-            "kind": "engineering",
-            "chatId": chat_id,
-            "messageId": message_id,
-            "payload": payload_obj,
-        }
-        return self._request("POST", "/api/agent-jobs", payload)
-
-    def get_job(self, job_id, include_result=True):
-        query = "?includeResult=1" if include_result else ""
-        return self._request("GET", f"/api/agent-jobs/{urllib.parse.quote(job_id, safe='')}{query}")
-
-    def download_file(self, job_id, name, dest_path):
-        path = (
-            "/api/agent-jobs/"
-            + urllib.parse.quote(job_id, safe="")
-            + "/files/"
-            + urllib.parse.quote(name, safe="")
-        )
-        data = self._request("GET", path, timeout=90, raw=True)
-        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-        with open(dest_path, "wb") as fh:
-            fh.write(data)
-        try:
-            os.chmod(dest_path, 0o644)
-        except OSError:
-            pass
-        return dest_path
-
-
 def engineering_task_type(text):
     value = (text or "").lower()
     if re.search(r"ppt|幻灯片|演示文稿", value):
@@ -691,7 +530,3 @@ def clean_engineering_content(text):
     value = str(text or "")
     value = re.sub(r"\[([^\]]+)\]\((?:\./)?deliverables/[^)\s]+\)", r"\1", value)
     return value.strip()
-
-
-class CipherToolEngineeringError(RuntimeError):
-    pass

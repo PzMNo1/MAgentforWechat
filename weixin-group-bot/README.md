@@ -5,7 +5,8 @@ Python 群机器人与调度器。主要文件：
 - `weixin_group_bot.py` — MCP/UI 客户端、多群轮询、消息分类、任务队列、发送、聊天/工程/媒体处理。
 - `group_memory.py` — 每群一个 SQLite 记忆库（7 天保留）。
 - `aisenyu_client.py` — AISenyu 图片/视频 API（预设画幅、参考图、质量/超时配置）。
-- `paomian_client.py` / `deepseek_official.py` — DeepSeek 聊天/视觉/搜索与 Ciphertool 客户端。
+- `paomian_client.py` / `deepseek_official.py` — DeepSeek 聊天/视觉/搜索客户端。
+- `engineering_sandbox_client.py` — 本地共享工程沙箱队列客户端（`生文件`）。
 - `image_crop.py` — 引用图片裁剪辅助（需要 Pillow）。
 - `deploy-service-root.sh`、`weixin-group-bot.service` — systemd 部署示例。
 

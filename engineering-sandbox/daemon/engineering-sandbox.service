@@ -1,0 +1,20 @@
+[Unit]
+Description=Shared engineering sandbox daemon (DSH headless + Docker)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+# Must be a user that can talk to Docker (or change to root); the bot itself
+# only talks to this daemon through the queue directory.
+User=ubuntu
+Group=ubuntu
+SupplementaryGroups=docker
+WorkingDirectory=/opt/wechat-agent/engineering-sandbox
+EnvironmentFile=/opt/wechat-agent/engineering-sandbox/engineering.env
+ExecStart=/usr/bin/python3 /opt/wechat-agent/engineering-sandbox/daemon/engineering-sandbox-daemon.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
