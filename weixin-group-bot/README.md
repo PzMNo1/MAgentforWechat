@@ -19,4 +19,4 @@ python3 weixin_group_bot.py
 请先部署 `weixin-runtime` 并完成微信登录，否则 bot 无法读取消息或调用 UI。
 
 
-说明：普通消息需要 @ 机器人才会进入聊天；直接引用机器人自己发出的消息（不必 @）也会进入聊天。图生图时只使用微信本地原图；如果微信只缓存了缩略图，会先打开会话触发原图下载并等待（`WEIXIN_FULL_IMAGE_WAIT_SECONDS`，默认 30 秒），不会用缩略图去编辑。文生图默认先用 LLM 扩写提示词（`IMAGE_PROMPT_ENHANCE=1`，扩写失败回退原文；设为 `0` 可关闭），不再自动追加“不要文字/画幅”等额外限制；改图不做扩写，套用可配置模板（`IMAGE_EDIT_PROMPT_TEMPLATE`）并带 `complexity`（默认 `medium`，文字/信息图 `high`）；画幅默认 4K（`IMAGE_RESOLUTION=4k`、`IMAGE_QUALITY=max`，如 3:4=2480×3312、16:9=3840×2160），命令前加 `4K`/`高清` 仍可用（与默认一致，开关词会移除），画幅只通过接口的 `size` 参数控制。
+说明：普通消息需要 @ 机器人才会进入聊天；直接引用机器人自己发出的消息（不必 @）也会进入聊天。图生图时只使用微信本地原图；如果微信只缓存了缩略图，会先打开会话触发原图下载并等待（`WEIXIN_FULL_IMAGE_WAIT_SECONDS`，默认 30 秒），不会用缩略图去编辑。文生图默认先用 LLM 扩写提示词（`IMAGE_PROMPT_ENHANCE=1`，扩写失败回退原文；设为 `0` 可关闭；扩写只补画面细节，不新增用户没要求的文字/标语/印章，避免老套模板）；改图不做扩写，套用可配置模板（`IMAGE_EDIT_PROMPT_TEMPLATE`）并带 `complexity`（默认 `medium`，文字/信息图 `high`）；画幅默认 4K（`IMAGE_RESOLUTION=4k`、`IMAGE_QUALITY=max`，如 3:4=2480×3312、16:9=3840×2160），命令前加 `4K`/`高清` 仍可用（与默认一致，开关词会移除），画幅只通过接口的 `size` 参数控制。
