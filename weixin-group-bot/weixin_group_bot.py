@@ -2299,10 +2299,11 @@ class Bot:
                 reference = self._resolve_reference_image(job)
                 if reference:
                     log(f"reference image source={reference.get('source')} bytes={len(reference.get('data') or b'')}")
-                # Only the user's own text goes to the image API. No aspect/text
-                # guard or reference-description prompt is appended or used as fallback.
+                # Image handling (LLM prompt expansion, edit template, complexity)
+                # lives in aisenyu.generate_image(); pass the LLM for expansion.
                 path, meta = aisenyu.generate_image(
-                    prompt, self.env, FILES_BOT_DIR, base, log=log, reference_image=reference
+                    prompt, self.env, FILES_BOT_DIR, base, log=log,
+                    reference_image=reference, llm=self.llm,
                 )
             else:
                 reference = self._resolve_reference_image(job)
