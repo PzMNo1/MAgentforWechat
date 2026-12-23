@@ -14,19 +14,45 @@ import urllib.request
 DEFAULT_IMAGE_BASE = "https://api.aisenyu.com/v1"
 DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst"
 DEFAULT_IMAGE_SIZE = ""
-DEFAULT_IMAGE_QUALITY = "max"
-DEFAULT_IMAGE_RESOLUTION = "4k"
+DEFAULT_IMAGE_QUALITY = "high"
+DEFAULT_IMAGE_RESOLUTION = "2k"
+DEFAULT_IMAGE_HD_RESOLUTION = "4k"
+DEFAULT_IMAGE_HD_QUALITY = "max"
+DEFAULT_IMAGE_EDIT_COMPLEXITY = "medium"
+DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE = (
+    "基于参考图进行修改：{prompt}。只改动上述要求修改的内容，"
+    "参考图中未要求修改的主体、构图、位置和文字保持不变。"
+)
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
-# 与网站生图模式（ImageGenerationClient.js）保持一致的高清画幅预设。
+IMAGE_COMPLEXITIES = {"low", "medium", "high"}
+IMAGE_RESOLUTIONS = {"2k", "4k"}
+# 默认 2K 画幅预设（长边约 2048，宽高均为 16 的倍数，满足上游像素约束）。
 IMAGE_ASPECT_PRESETS = {
+    "9:16": {"ratio": "9:16", "width": 1152, "height": 2048, "orientation": "竖版"},
+    "3:4": {"ratio": "3:4", "width": 1536, "height": 2048, "orientation": "竖版"},
+    "1:1": {"ratio": "1:1", "width": 2048, "height": 2048, "orientation": "方形"},
+    "4:3": {"ratio": "4:3", "width": 2048, "height": 1536, "orientation": "横版"},
+    "16:9": {"ratio": "16:9", "width": 2048, "height": 1152, "orientation": "横版"},
+}
+# 4K 高清模式预设（与 www.paomian233.com 生图模式的高清画幅一致）。
+IMAGE_ASPECT_PRESETS_4K = {
     "9:16": {"ratio": "9:16", "width": 2160, "height": 3840, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 2480, "height": 3312, "orientation": "竖版"},
     "1:1": {"ratio": "1:1", "width": 2880, "height": 2880, "orientation": "方形"},
     "4:3": {"ratio": "4:3", "width": 3312, "height": 2480, "orientation": "横版"},
     "16:9": {"ratio": "16:9", "width": 3840, "height": 2160, "orientation": "横版"},
 }
+IMAGE_RESOLUTION_PRESETS = {
+    "2k": IMAGE_ASPECT_PRESETS,
+    "4k": IMAGE_ASPECT_PRESETS_4K,
+}
+IMAGE_RESOLUTION_LONG_EDGE = {"2k": 2048, "4k": 3840}
+_IMG_HD_FLAG_RE = re.compile(
+    r"^\s*(?:4k|uhd|高清模式|超清模式|高清|超清)(?:\s*[：:,，、\-—]\s*|\s+)([\s\S]+)$",
+    re.IGNORECASE,
+)
 _IMG_EXPLICIT_PORTRAIT_RE = re.compile(r"竖屏|竖版|竖构图|竖图|纵向构图|手机壁纸|手机海报|portrait", re.IGNORECASE)
 _IMG_EXPLICIT_LANDSCAPE_RE = re.compile(r"横屏|横版|横构图|横图|横向构图|宽屏|宽幅|横幅|banner|宽银幕|桌面壁纸|landscape", re.IGNORECASE)
 _IMG_EXPLICIT_SQUARE_RE = re.compile(r"正方形|方形|方图|square", re.IGNORECASE)
@@ -164,8 +190,9 @@ def _normalize_image_prompt_text(value):
     return text.strip()
 
 
-def _image_preset(ratio):
-    preset = IMAGE_ASPECT_PRESETS.get(ratio)
+def _image_preset(ratio, resolution=DEFAULT_IMAGE_RESOLUTION):
+    presets = IMAGE_RESOLUTION_PRESETS.get(resolution) or IMAGE_ASPECT_PRESETS
+    preset = presets.get(ratio) or IMAGE_ASPECT_PRESETS.get(ratio)
     if not preset:
         return None
     result = dict(preset)
@@ -173,8 +200,9 @@ def _image_preset(ratio):
     return result
 
 
-def _pixel_size_for_ratio(ratio):
-    preset = _image_preset(ratio)
+def _pixel_size_for_ratio(ratio, resolution=DEFAULT_IMAGE_RESOLUTION):
+    resolution = _normalize_image_resolution(resolution)
+    preset = _image_preset(ratio, resolution)
     if preset:
         return preset["size"], preset
     try:
@@ -183,12 +211,13 @@ def _pixel_size_for_ratio(ratio):
         return "", None
     if a <= 0 or b <= 0 or a > 64 or b > 64:
         return "", None
+    long_edge = IMAGE_RESOLUTION_LONG_EDGE.get(resolution, IMAGE_RESOLUTION_LONG_EDGE[DEFAULT_IMAGE_RESOLUTION])
     if a >= b:
-        width = 3840
-        height = int(round((3840 * b / a) / 16.0)) * 16
+        width = long_edge
+        height = int(round((long_edge * b / a) / 16.0)) * 16
     else:
-        height = 3840
-        width = int(round((3840 * a / b) / 16.0)) * 16
+        height = long_edge
+        width = int(round((long_edge * a / b) / 16.0)) * 16
     if width < 256 or height < 256 or width > IMAGE_MAX_EDGE or height > IMAGE_MAX_EDGE:
         return "", None
     return f"{width}x{height}", {
@@ -221,7 +250,7 @@ def _detect_image_explicit_size(text):
     return f"{width}x{height}"
 
 
-def _detect_image_explicit_aspect(text):
+def _detect_image_explicit_aspect(text, resolution=DEFAULT_IMAGE_RESOLUTION):
     normalized = _normalize_image_prompt_text(text)
     for match in re.finditer(r"(?:^|[^0-9])(1|3|4|9|16)\s*:\s*(1|3|4|9|16)(?![0-9])", normalized):
         ratio = f"{match.group(1)}:{match.group(2)}"
@@ -234,7 +263,7 @@ def _detect_image_explicit_aspect(text):
     )
     if custom:
         ratio = f"{int(custom.group(1))}:{int(custom.group(2))}"
-        size, preset = _pixel_size_for_ratio(ratio)
+        size, preset = _pixel_size_for_ratio(ratio, resolution)
         if preset and size:
             return ratio
     if _IMG_EXPLICIT_SQUARE_RE.search(normalized):
@@ -358,6 +387,12 @@ _IMAGE_NO_TEXT_GUARD = (
 )
 
 
+_IMAGE_DENSE_LAYOUT_RE = re.compile(
+    r"信息图|图表|流程图|思维导图|架构图|海报|封面设计|版式",
+    re.IGNORECASE,
+)
+
+
 def _prompt_requests_visible_text(text):
     value = str(text or "")
     if _IMAGE_NO_TEXT_RE.search(value):
@@ -365,21 +400,49 @@ def _prompt_requests_visible_text(text):
     return bool(_IMAGE_TEXT_REQUEST_RE.search(value))
 
 
-def prepare_image_request(prompt, reference_image=None, explicit_size=""):
-    """Resolve only the output size/aspect; never rewrite the user's prompt.
+def _parse_image_hd_mode(prompt):
+    """Strip a leading 4K/高清 mode flag from the prompt, if present."""
+    text = str(prompt or "").strip()
+    match = _IMG_HD_FLAG_RE.match(text)
+    if not match:
+        return text, False
+    rest = match.group(1).strip()
+    if not rest:
+        return text, False
+    return rest, True
 
-    Extra text guards/aspect instructions used to be appended here, but they
-    distort reference-image edits (especially preserving handwriting/copy) and
-    made the model behave unlike the chosen model's normal endpoint.
+
+def _apply_image_edit_template(prompt, template):
+    text = str(prompt or "").strip()
+    tpl = str(template or "").strip()
+    if not tpl or "{prompt}" not in tpl:
+        return text
+    return tpl.replace("{prompt}", text)
+
+
+def _select_image_edit_complexity(prompt, env):
+    value = str(prompt or "")
+    if _prompt_requests_visible_text(value) or _IMAGE_DENSE_LAYOUT_RE.search(value):
+        return "high"
+    configured = str((env or {}).get("IMAGE_EDIT_COMPLEXITY") or "").strip().lower()
+    return configured if configured in IMAGE_COMPLEXITIES else DEFAULT_IMAGE_EDIT_COMPLEXITY
+
+
+def prepare_image_request(prompt, reference_image=None, explicit_size="", resolution=DEFAULT_IMAGE_RESOLUTION):
+    """Resolve the output size/aspect for the selected resolution tier.
+
+    The user's prompt text is never rewritten here. Reference-image edits are
+    wrapped with the configurable edit template in generate_image().
     """
+    resolution = _normalize_image_resolution(resolution)
     original = str(prompt or "").strip()
     explicit_size = str(explicit_size or "").strip()
     if explicit_size and explicit_size.lower() != "auto":
-        return {"prompt": original, "size": explicit_size, "aspect": None, "source": "explicit"}
+        return {"prompt": original, "size": explicit_size, "aspect": None, "source": "explicit", "resolution": resolution}
     custom_size = _detect_image_explicit_size(original)
     if custom_size:
-        return {"prompt": original, "size": custom_size, "aspect": None, "source": "prompt-size"}
-    ratio = _detect_image_explicit_aspect(original)
+        return {"prompt": original, "size": custom_size, "aspect": None, "source": "prompt-size", "resolution": resolution}
+    ratio = _detect_image_explicit_aspect(original, resolution)
     source = "prompt"
     has_reference = bool(reference_image)
     if not ratio and reference_image:
@@ -393,17 +456,22 @@ def prepare_image_request(prompt, reference_image=None, explicit_size=""):
     if not ratio:
         ratio = "3:4"
         source = "default"
-    size, preset = _pixel_size_for_ratio(ratio)
+    size, preset = _pixel_size_for_ratio(ratio, resolution)
     if preset and size:
         aspect = dict(preset)
         aspect["size"] = size
-        return {"prompt": original, "size": size, "aspect": aspect, "source": source}
-    return {"prompt": original, "size": "auto", "aspect": None, "source": "auto"}
+        return {"prompt": original, "size": size, "aspect": aspect, "source": source, "resolution": resolution}
+    return {"prompt": original, "size": "auto", "aspect": None, "source": "auto", "resolution": resolution}
 
 
-def _normalize_image_quality(value):
+def _normalize_image_quality(value, default=DEFAULT_IMAGE_QUALITY):
     normalized = str(value or "").strip().lower()
-    return normalized if normalized in IMAGE_QUALITIES else DEFAULT_IMAGE_QUALITY
+    return normalized if normalized in IMAGE_QUALITIES else default
+
+
+def _normalize_image_resolution(value):
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized in IMAGE_RESOLUTIONS else DEFAULT_IMAGE_RESOLUTION
 
 
 def generate_image(prompt, env, out_dir, filename_base, log=None, reference_image=None):
@@ -413,14 +481,24 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
     base = _base_url(env.get("IMAGE_BASE_URL"), DEFAULT_IMAGE_BASE)
     model = (env.get("IMAGE_MODEL") or "").strip() or DEFAULT_IMAGE_MODEL
     explicit_size = (env.get("IMAGE_SIZE") or "").strip()
-    quality = _normalize_image_quality(env.get("IMAGE_QUALITY") or DEFAULT_IMAGE_QUALITY)
-    resolution = (env.get("IMAGE_RESOLUTION") or "").strip().lower() or DEFAULT_IMAGE_RESOLUTION
-    if resolution not in ("1k", "2k", "4k"):
-        resolution = DEFAULT_IMAGE_RESOLUTION
+    prompt_text, hd_mode = _parse_image_hd_mode(prompt)
+    if hd_mode:
+        resolution = DEFAULT_IMAGE_HD_RESOLUTION
+        quality = DEFAULT_IMAGE_HD_QUALITY
+    else:
+        resolution = _normalize_image_resolution(env.get("IMAGE_RESOLUTION") or DEFAULT_IMAGE_RESOLUTION)
+        quality = _normalize_image_quality(env.get("IMAGE_QUALITY") or DEFAULT_IMAGE_QUALITY)
     timeout = int((env.get("IMAGE_TIMEOUT_SECONDS") or "").strip() or DEFAULT_IMAGE_TIMEOUT)
     timeout = max(30, min(timeout, 300))
-    prepared = prepare_image_request(prompt, reference_image=reference_image, explicit_size=explicit_size)
+    prepared = prepare_image_request(
+        prompt_text, reference_image=reference_image, explicit_size=explicit_size, resolution=resolution
+    )
     final_prompt = prepared["prompt"]
+    complexity = ""
+    if reference_image:
+        edit_template = env.get("IMAGE_EDIT_PROMPT_TEMPLATE", DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE)
+        final_prompt = _apply_image_edit_template(final_prompt, edit_template)
+        complexity = _select_image_edit_complexity(prompt_text, env)
     size = prepared["size"]
     aspect = prepared.get("aspect") or {}
     aspect_label = f"{aspect.get('ratio')}({aspect.get('orientation')})" if aspect else "-"
@@ -448,16 +526,17 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
             data_url = ""
         if data_url:
             payload["images"] = [{"image_url": data_url}]
+            payload["complexity"] = complexity
             endpoint = base + "/images/edits"
             if log:
                 log(
-                    f"image edit request model={model} size={size} quality={quality} "
-                    f"resolution={payload.get('resolution') or '-'} aspect={aspect_label} source={prepared.get('source')} "
-                    f"reference={ref_mime} prompt={final_prompt[:80]!r}"
+                    f"image edit request model={model} size={size} quality={quality} complexity={complexity} "
+                    f"tier={resolution} resolution={payload.get('resolution') or '-'} aspect={aspect_label} "
+                    f"source={prepared.get('source')} reference={ref_mime} prompt={final_prompt[:80]!r}"
                 )
     if log and not (reference_image and payload.get("images")):
         log(
-            f"image request model={model} size={size} quality={quality} "
+            f"image request model={model} size={size} quality={quality} tier={resolution} "
             f"resolution={payload.get('resolution') or '-'} aspect={aspect_label} source={prepared.get('source')} "
             f"prompt={final_prompt[:80]!r}"
         )
@@ -513,6 +592,9 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         "model": model,
         "size": size,
         "quality": quality,
+        "complexity": complexity,
+        "tier": resolution,
+        "hd": hd_mode,
         "resolution": payload.get("resolution") or "",
         "aspect": aspect_label,
         "aspect_source": prepared.get("source") or "",

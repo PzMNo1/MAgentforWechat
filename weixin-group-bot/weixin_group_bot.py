@@ -2299,8 +2299,8 @@ class Bot:
                 reference = self._resolve_reference_image(job)
                 if reference:
                     log(f"reference image source={reference.get('source')} bytes={len(reference.get('data') or b'')}")
-                # Only the user's own text goes to the image API. No aspect/text
-                # guard or reference-description prompt is appended or used as fallback.
+                # Image generations keep the user's text unchanged; reference edits
+                # apply the configurable prompt template inside aisenyu.generate_image().
                 path, meta = aisenyu.generate_image(
                     prompt, self.env, FILES_BOT_DIR, base, log=log, reference_image=reference
                 )

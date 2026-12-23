@@ -243,8 +243,11 @@ IMAGE_API_KEY=你的图片APIKey
 IMAGE_BASE_URL=https://api.aisenyu.com/v1
 IMAGE_MODEL=gpt-image-2.6-sunburst
 IMAGE_SIZE=
-IMAGE_QUALITY=max
-IMAGE_RESOLUTION=4k
+IMAGE_QUALITY=high
+IMAGE_RESOLUTION=2k
+IMAGE_EDIT_COMPLEXITY=medium
+# 改图提示词模板，必须包含 {prompt}；留空可关闭
+# IMAGE_EDIT_PROMPT_TEMPLATE=基于参考图进行修改：{prompt}。只改动上述要求修改的内容，参考图中未要求修改的主体、构图、位置和文字保持不变。
 IMAGE_TIMEOUT_SECONDS=300
 
 VIDEO_API_KEY=你的视频APIKey
@@ -262,11 +265,13 @@ sudo chmod 600 /opt/wechat-agent/weixin-group-bot/aisenyu.env
 | `IMAGE_BASE_URL` / `VIDEO_BASE_URL` | 服务地址，兼容 OpenAI `/images/*` 格式即可 |
 | `IMAGE_MODEL` / `VIDEO_MODEL` | 使用的模型；保持默认即可 |
 | `IMAGE_SIZE` | 留空让 bot 自动选画幅/尺寸；也可填固定尺寸如 `1024x1024` |
-| `IMAGE_QUALITY` | 图片质量档，默认 `max` |
-| `IMAGE_RESOLUTION` | `1k` / `2k` / `4k`，仅在 size 为比例时发送 |
+| `IMAGE_QUALITY` | 图片质量档，默认 `high` |
+| `IMAGE_RESOLUTION` | 默认尺寸档：`2k`（默认）或 `4k`；群命令前加 `4K`/`高清` 可单次切到 4K 高清模式（固定 `quality=max`） |
+| `IMAGE_EDIT_COMPLEXITY` | 改图默认复杂度：`low` / `medium` / `high`，默认 `medium`；提示词要求文字、信息图、海报等时自动用 `high` |
+| `IMAGE_EDIT_PROMPT_TEMPLATE` | 改图提示词模板，必须包含 `{prompt}`；留空可关闭，默认只改动要求内容、其余保持不变 |
 | `IMAGE_TIMEOUT_SECONDS` / `VIDEO_TIMEOUT_SECONDS` | 请求超时 |
 
-> 现在 `prepare_image_request()` **不会改写你的文字**，只根据参考图/提示词选择接口的 `size`；用户发什么 prompt 就传什么。
+> `prepare_image_request()` **不会改写你的文字**，只根据参考图/提示词和分辨率档位选择接口的 `size`；改图时由 `generate_image()` 套用可配置的改图模板。`size` 为固定像素时不会发送 `resolution` 字段。
 
 ### 5.2 `paomian.env` — 聊天 / DeepSeek
 
@@ -469,6 +474,8 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 直接发（不要 @ 机器人）：
 
 > `生图 一只在海边骑自行车的鹈鹕，胶片感`
+>
+> 高清模式（单次）：`生图 4K 一只在海边骑自行车的鹈鹕，胶片感` 或 `生图 高清 ...`（4K 预设 + `quality=max`；开头的 `4K`/`高清` 会从提示词里去掉）
 
 带参考图/引用图片：
 
@@ -476,8 +483,9 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 
 注意：
 - 生图命令和 `生视频`/`生文件` 一样，**不用 @**；如果 @ 机器人并写 `生图...`，它只会提示你“直接发送以「生图」开头的消息”；
-- 图片提示词会**原样发送**，不会自动追加“不要文字/画幅”等额外限制；图生图失败也直接报错，不会把参考图描述拼成一条新 prompt 去绕过；
-- 画幅只通过接口的 `size` 参数控制（不写进 prompt）；默认给 4K 最大尺寸预设（如 3:4=2480×3312），不会使用 `size=auto`；引用参考图时按参考图比例选对应最大预设；
+- 生图提示词会**原样发送**，不会自动追加“不要文字/画幅”等额外限制；改图时会套用可配置模板（`IMAGE_EDIT_PROMPT_TEMPLATE`，默认“基于参考图进行修改：{prompt}。只改动上述要求修改的内容，参考图中未要求修改的主体、构图、位置和文字保持不变。”），仍建议在提示里写清“只改什么、保留什么”；图生图失败直接报错，不会把参考图描述拼成一条新 prompt 去绕过；
+- 画幅只通过接口的 `size` 参数控制（不写进 prompt）；默认给 2K 预设（如 3:4=1536×2048、16:9=2048×1152），不会使用 `size=auto`；命令前加 `4K`/`高清` 可单次切到 4K 预设（如 3:4=2480×3312）并使用 `quality=max`；引用参考图时按参考图比例选对应档位预设；
+- 改图走 `/images/edits` 并带 `complexity`：默认 `medium`（可用 `IMAGE_EDIT_COMPLEXITY` 调整），提示词要求文字、信息图、海报等时自动用 `high`；
 - 引用/附带图片时只使用原图；如果微信本地暂时只有缩略图，bot 会先打开会话触发微信下载原图并等待（默认最多 30 秒，`WEIXIN_FULL_IMAGE_WAIT_SECONDS`）；拿不到原图会报错，不会用缩略图凑合；
 - 生成结果会发回发起命令的群。
 
@@ -593,7 +601,7 @@ test -f /opt/wechat-agent/engineering-sandbox/daemon.heartbeat && echo "sandbox 
 
 **Q：生图结果文字很糊/内容不对？**
 - 先确认是不是引用了刚收到的微信图片；如果微信只下载了缩略图，等原图下载后再试；
-- 生图 prompt 现在原样发送；如果模型本身对特定提示理解不好，可以补充更明确的描述。
+- 生图 prompt 原样发送；改图会套用可配置模板（见 8.2）。仍不理想时可在提示里明确“只改 X、保留 Y”，或把 `IMAGE_EDIT_PROMPT_TEMPLATE` 留空关闭模板。
 
 **Q：`生文件` 一直失败/`engineering sandbox image missing`？**
 - 检查 `sudo systemctl status engineering-sandbox` 是否运行、`daemon.heartbeat` 是否存在；
