@@ -19,4 +19,4 @@ python3 weixin_group_bot.py
 请先部署 `weixin-runtime` 并完成微信登录，否则 bot 无法读取消息或调用 UI。
 
 
-说明：普通消息需要 @ 机器人才会进入聊天；直接引用机器人自己发出的消息（不必 @）也会进入聊天。图生图时只使用微信本地原图；如果微信只缓存了缩略图，会先打开会话触发原图下载并等待（`WEIXIN_FULL_IMAGE_WAIT_SECONDS`，默认 30 秒），不会用缩略图去编辑。文生图默认原样发送不扩写（设 `IMAGE_PROMPT_ENHANCE=1` 才会先用 LLM 扩写）；改图默认也不加模板（只有设置 `IMAGE_EDIT_PROMPT_TEMPLATE` 时才套用），并带 `complexity`（默认 `high`，可用 `IMAGE_EDIT_COMPLEXITY` 调整）；画幅默认 4K（`IMAGE_RESOLUTION=4k`、`IMAGE_QUALITY=max`，如 3:4=2480×3312、16:9=3840×2160），不按内容词猜画幅；输出格式可用 `IMAGE_OUTPUT_FORMAT`（如 `jpeg`）；画幅只通过接口的 `size` 参数控制。
+说明：普通消息需要 @ 机器人才会进入聊天；直接引用机器人自己发出的消息（不必 @）也会进入聊天。图生图时只使用微信本地原图；如果微信只缓存了缩略图，会先打开会话触发原图下载并等待（`WEIXIN_FULL_IMAGE_WAIT_SECONDS`，默认 30 秒），不会用缩略图去编辑。文生图默认原样发送不扩写（设 `IMAGE_PROMPT_ENHANCE=1` 才会先用 LLM 扩写）；改图默认也不加模板（只有设置 `IMAGE_EDIT_PROMPT_TEMPLATE` 时才套用），并带 `complexity`（默认 `high`，可用 `IMAGE_EDIT_COMPLEXITY` 调整）；画幅默认 4K（`IMAGE_RESOLUTION=4k`、`IMAGE_QUALITY=max`，如 3:4=2480×3312、16:9=3840×2160），不按内容词猜画幅；输出格式可用 `IMAGE_OUTPUT_FORMAT`（当前示例 `png`，也可设 `jpeg`/`webp` 等）；画幅只通过接口的 `size` 参数控制。
