@@ -4,7 +4,8 @@
 Watches one group through the runtime's local MCP endpoint. Messages starting with
 "生图"/"生视频" call the AISenyu image/video APIs; messages starting with "生文件"
 start an isolated one-off engineering task; other messages only trigger a chat
-reply when the bot is @mentioned (chat keeps group memory, engineering does not).
+reply when the bot is @mentioned or when the message quotes the bot's own message
+(chat keeps group memory, engineering does not).
 """
 import argparse
 import base64
@@ -1039,6 +1040,35 @@ def is_self_message(msg):
     if (msg.get("sender_username") or "") == SELF_WXID:
         return True
     return (msg.get("sender") or "") in SELF_NAMES
+
+
+def _normalize_self_name(value):
+    name = re.sub(r"[\s\u2005\u200b]+", "", str(value or "")).lower()
+    return name.replace("(", "（").replace(")", "）")
+
+
+def is_self_identity(value):
+    """True when a quoted sender name/wxid identifies this bot."""
+    name = _normalize_self_name(value)
+    if not name:
+        return False
+    candidates = {_normalize_self_name(item) for item in (*SELF_NAMES, SELF_WXID) if item}
+    return name in candidates
+
+
+def is_quoted_self(quoted_info):
+    """True when the message quotes one of the bot's own messages."""
+    if not quoted_info:
+        return False
+    refer = quoted_info.get("resolved_refer") or {}
+    for value in (
+        quoted_info.get("quoted_sender"),
+        refer.get("displayname"),
+        refer.get("chatusr"),
+    ):
+        if is_self_identity(value):
+            return True
+    return False
 
 
 def context_line(msg):
@@ -2437,8 +2467,9 @@ class Bot:
         chat_name = job.get("chat_name") or self._group_name(chat_username)
         memory = self._memory_for(chat_username)
         logger.info(
-            "[job %s] mention from %s (group %r): %r",
-            job_id, job.get("sender", ""), chat_name, text[:160],
+            "[job %s] %s from %s (group %r): %r",
+            job_id, "quote" if job.get("quoted_bot") else "mention",
+            job.get("sender", ""), chat_name, text[:160],
         )
         for command in ("生图", "生视频", "生文件"):
             if text.lstrip().startswith(command):
@@ -3027,11 +3058,19 @@ class Bot:
         quoted_urls = quoted_info.get("urls") or []
         parsed = parse_trigger(content)
         mention_text = None
+        quoted_bot = False
         if not parsed:
             mention_text = strip_mention(content)
+            mentioned = mention_text is not None
             # 被 @ 只能聊天：@ 后的文字即使是“生图/生视频/生文件”也不能触发命令。
             if mention_text is not None and not mention_text.strip():
                 mention_text = None
+            if mention_text is None and not mentioned and is_quoted_self(quoted_info):
+                # 引用了机器人的消息时，即使没有 @ 也按点名消息处理，只进入聊天。
+                quoted_text = content.strip()
+                if quoted_text:
+                    mention_text = quoted_text
+                    quoted_bot = True
         room_prefix = ""
         if chat_username != GROUP_USERNAME:
             room_prefix = re.sub(r"[^A-Za-z0-9_-]+", "_", chat_username.split("@")[0]) + "-"
@@ -3079,6 +3118,7 @@ class Bot:
             job = dict(
                 base_job,
                 kind="mention",
+                quoted_bot=quoted_bot,
                 prompt=mention_text,
                 text=mention_text,
                 raw_text=content,
@@ -3104,7 +3144,8 @@ class Bot:
                     except Exception as exc:
                         logger.warning("record user turn failed: %s", exc)
                 logger.info(
-                    "mention accepted: job=%s group=%r sender=%s text=%r media=%s quoted=%s",
+                    "%s accepted: job=%s group=%r sender=%s text=%r media=%s quoted=%s",
+                    "quote" if quoted_bot else "mention",
                     job_id, chat_name, sender, mention_text[:120], [m.get("kind") for m in media],
                     bool(quoted_info),
                 )
