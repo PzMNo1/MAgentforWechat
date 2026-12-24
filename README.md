@@ -274,7 +274,7 @@ sudo chmod 600 /opt/wechat-agent/weixin-group-bot/aisenyu.env
 | `IMAGE_MODERATION` | 上游内容审核档：`low`（默认，最宽松）/ `auto`；只是传给图片服务的参数，不是本地拦截 |
 | `IMAGE_EDIT_COMPLEXITY` | 改图默认复杂度：`low` / `medium` / `high`，默认 `high`（代码默认值）；可按需改低 |
 | `IMAGE_EDIT_PROMPT_TEMPLATE` | 改图提示词模板（可选），必须包含 `{prompt}`；留空即关闭，默认关闭（改图提示词原样发送） |
-| `IMAGE_PROMPT_ENHANCE` | 文生图是否先用 LLM 扩写提示词，默认 `0`（关闭，原样发送）；设为 `1` 开启（参考图改图不做扩写） |
+| `IMAGE_PROMPT_ENHANCE` | 文生图是否先用 LLM 自由扩写提示词，默认 `0`（关闭，原样发送）；设为 `1` 开启（参考图改图不做扩写） |
 | `IMAGE_TIMEOUT_SECONDS` / `VIDEO_TIMEOUT_SECONDS` | 请求超时 |
 
 > `prepare_image_request()` 只根据显式比例/尺寸或参考图比例和分辨率档位选择接口的 `size`（不按内容关键词猜画幅）；文生图默认原样发送不扩写（设 `IMAGE_PROMPT_ENHANCE=1` 才会在 `generate_image()` 里先调 LLM 扩写），改图默认原样发送（只有设置 `IMAGE_EDIT_PROMPT_TEMPLATE` 时才套模板）。`size` 为固定像素时不会发送 `resolution` 字段。
@@ -489,7 +489,7 @@ tail -f /opt/wechat-agent/weixin-group-bot/bot.log
 
 注意：
 - 生图命令和 `生视频`/`生文件` 一样，**不用 @**；如果 @ 机器人并写 `生图...`，它只会提示你“直接发送以「生图」开头的消息”；
-- 文生图（无参考图）默认原样发送不扩写；如需让 LLM 先把简短需求扩写成更完整的提示词（保留用户要求的主题和文字，补充构图、光影、材质等；不新增用户没要求的文字/标语/印章，不使用红绸/麦穗/华表等老套模板，党政/新时代等风格按当代审美扩写），可设 `IMAGE_PROMPT_ENHANCE=1`，扩写失败会自动回退原提示词；
+- 文生图（无参考图）默认原样发送不扩写；如需让 LLM 先把简短需求自由扩写成更完整的中文提示词，可设 `IMAGE_PROMPT_ENHANCE=1`（扩写不加额外规则，只要求输出提示词正文），扩写失败会自动回退原提示词；
 - 参考图改图同样不做 LLM 扩写、默认不加提示词模板（`IMAGE_EDIT_PROMPT_TEMPLATE` 默认留空；如需要可自行配置），提示词原样发送，建议在提示里写清“只改什么、保留什么”；图生图失败直接报错，不会把参考图描述拼成一条新 prompt 去绕过；
 - 画幅只通过接口的 `size` 参数控制（不改 prompt）；默认给 4K 预设（9:16=2160×3840、3:4=2480×3312、1:1=2880×2880、4:3=3312×2480、16:9=3840×2160）并使用 `quality=max`，不会使用 `size=auto`；只在提示词里显式写了比例/尺寸、或有参考图比例时按它选，否则默认 3:4 竖版，不按内容词猜；需要更快的 2K 档可把 `IMAGE_RESOLUTION=2k`、`IMAGE_QUALITY=high`；
 - 改图走 `/images/edits` 并带 `complexity`：默认 `high`（可用 `IMAGE_EDIT_COMPLEXITY` 调整）；
