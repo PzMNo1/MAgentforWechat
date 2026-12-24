@@ -21,7 +21,6 @@ DEFAULT_IMAGE_HD_QUALITY = "max"
 DEFAULT_IMAGE_EDIT_COMPLEXITY = "high"
 DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE = ""
 DEFAULT_IMAGE_PROMPT_ENHANCE = False
-IMAGE_PROMPT_ENHANCE_SYSTEM = "请把用户的生图需求自由扩写成更完整、更有画面感的中文提示词，只输出扩写后的提示词正文。"
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
@@ -413,22 +412,12 @@ def _image_prompt_enhance_enabled(env):
 
 
 def enhance_image_prompt(prompt, llm, log=None):
-    """Expand a short generation prompt into a detailed image prompt via LLM."""
+    """Free LLM rewrite: send only the user's prompt, no system prompt or rules."""
     text = str(prompt or "").strip()
     if not text or llm is None:
         return ""
-    messages = [
-        {"role": "system", "content": IMAGE_PROMPT_ENHANCE_SYSTEM},
-        {"role": "user", "content": text},
-    ]
     try:
-        result = llm.chat(
-            messages,
-            max_tokens=800,
-            temperature=0.4,
-            timeout=60,
-            web_tools=False,
-        )
+        result = llm.chat([{"role": "user", "content": text}])
     except Exception as exc:
         if log:
             log(f"image prompt enhance failed: {exc}")
@@ -436,13 +425,7 @@ def enhance_image_prompt(prompt, llm, log=None):
     if isinstance(result, dict):
         result = result.get("content") or ""
     enhanced = str(result or "").strip()
-    enhanced = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", enhanced).strip()
-    enhanced = re.sub(r"^(?:优化后的?)?(?:生图|图像)?提示词\s*[：:]\s*", "", enhanced).strip()
-    if len(enhanced) < 20:
-        return ""
-    if len(enhanced) > 1200:
-        enhanced = enhanced[:1200].rstrip()
-    if log:
+    if enhanced and log:
         log(f"image prompt enhanced chars={len(text)}->{len(enhanced)} preview={enhanced[:80]!r}")
     return enhanced
 
