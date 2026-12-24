@@ -14,34 +14,29 @@ import urllib.request
 DEFAULT_IMAGE_BASE = "https://api.aisenyu.com/v1"
 DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst"
 DEFAULT_IMAGE_SIZE = ""
-DEFAULT_IMAGE_QUALITY = "high"
-DEFAULT_IMAGE_RESOLUTION = "2k"
+DEFAULT_IMAGE_QUALITY = "max"
+DEFAULT_IMAGE_RESOLUTION = "4k"
 DEFAULT_IMAGE_HD_RESOLUTION = "4k"
 DEFAULT_IMAGE_HD_QUALITY = "max"
-DEFAULT_IMAGE_EDIT_COMPLEXITY = "medium"
-DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE = (
-    "基于参考图进行修改：{prompt}。只改动上述要求修改的内容，"
-    "参考图中未要求修改的主体、构图、位置和文字保持不变。"
-)
-DEFAULT_IMAGE_PROMPT_ENHANCE = True
+DEFAULT_IMAGE_EDIT_COMPLEXITY = "high"
+DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE = ""
+DEFAULT_IMAGE_PROMPT_ENHANCE = False
 IMAGE_PROMPT_ENHANCE_SYSTEM = (
-    "你是生图提示词优化器。把用户的简短生图需求扩写成一段可直接交给图像生成模型的中文提示词。\n"
-    "规则：\n"
-    "1. 完整保留用户要求的主题、风格和所有需要出现在画面中的文字；主标题文字必须逐字保留，不得改动。\n"
-    "2. 当需求是海报/党政风/宣传海报/节日海报/信息图/文字排版等类型时，补充完整的海报版式层次："
-    "主标题（书法或醒目字体，说明位置、颜色和质感）、1-3 行与主题一致的小字标语/副标题、印章/徽章/装饰元素、"
-    "远景/中景/近景元素、配色、光影与质感；可补充与主题一致的简短口号作为小字，但主标题不得改动。\n"
-    "3. 普通题材则补充主体细节、构图、光线、色彩、镜头、材质和氛围，不要无中生有地加入文字。\n"
-    "4. 画面中需要出现的文字用中文引号明确标出，并说明位置和字体风格。\n"
-    "5. 只输出优化后的提示词正文，不要解释、不要标题、不要 Markdown。\n"
-    "6. 长度控制在 180-400 个汉字。"
+    "以【用户输入主要信息】为主题，层次突出。中央主体为明确的高端展示，高清细腻，清晰可见，完整呈现，顶尖艺术级完成度。"
+    "整体保持高级克制、非色情、非挑逗，非动漫、非cosplay、非电商海报。\n\n"
+    "版式固定：主标题+副标题+导语；引线标注；所有文字必须清晰规整可读，不要乱码。"
+    "背景质感，整体高级、克制、专业、可收藏。 "
+    "主题文字与说明围绕【用户输入主要信息】展开，体现该主题的材质、纹样、色彩寓意与结构拆解。"
 )
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
 IMAGE_COMPLEXITIES = {"low", "medium", "high"}
 IMAGE_RESOLUTIONS = {"2k", "4k"}
-# 默认 2K 画幅预设（长边约 2048，宽高均为 16 的倍数，满足上游像素约束）。
+IMAGE_OUTPUT_FORMATS = {"png", "jpeg", "webp", "gif", "svg"}
+IMAGE_MODERATIONS = {"auto", "low"}
+DEFAULT_IMAGE_MODERATION = "low"
+# 2K 画幅预设（长边约 2048，宽高均为 16 的倍数，满足上游像素约束；可设 IMAGE_RESOLUTION=2k 使用）。
 IMAGE_ASPECT_PRESETS = {
     "9:16": {"ratio": "9:16", "width": 1152, "height": 2048, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 1536, "height": 2048, "orientation": "竖版"},
@@ -49,7 +44,7 @@ IMAGE_ASPECT_PRESETS = {
     "4:3": {"ratio": "4:3", "width": 2048, "height": 1536, "orientation": "横版"},
     "16:9": {"ratio": "16:9", "width": 2048, "height": 1152, "orientation": "横版"},
 }
-# 4K 高清模式预设（与 www.paomian233.com 生图模式的高清画幅一致）。
+# 4K 画幅预设（默认；与 www.paomian233.com 生图模式的高清画幅一致）。
 IMAGE_ASPECT_PRESETS_4K = {
     "9:16": {"ratio": "9:16", "width": 2160, "height": 3840, "orientation": "竖版"},
     "3:4": {"ratio": "3:4", "width": 2480, "height": 3312, "orientation": "竖版"},
@@ -62,18 +57,9 @@ IMAGE_RESOLUTION_PRESETS = {
     "4k": IMAGE_ASPECT_PRESETS_4K,
 }
 IMAGE_RESOLUTION_LONG_EDGE = {"2k": 2048, "4k": 3840}
-_IMG_HD_FLAG_RE = re.compile(
-    r"^\s*(?:4k|uhd|高清模式|超清模式|高清|超清)(?:\s*[：:,，、\-—]\s*|\s+)([\s\S]+)$",
-    re.IGNORECASE,
-)
 _IMG_EXPLICIT_PORTRAIT_RE = re.compile(r"竖屏|竖版|竖构图|竖图|纵向构图|手机壁纸|手机海报|portrait", re.IGNORECASE)
 _IMG_EXPLICIT_LANDSCAPE_RE = re.compile(r"横屏|横版|横构图|横图|横向构图|宽屏|宽幅|横幅|banner|宽银幕|桌面壁纸|landscape", re.IGNORECASE)
 _IMG_EXPLICIT_SQUARE_RE = re.compile(r"正方形|方形|方图|square", re.IGNORECASE)
-_IMG_SQUARE_CONTENT_RE = re.compile(r"头像|图标|icon|logo|标志|徽章|表情包|贴纸|二维码|产品主图|电商主图", re.IGNORECASE)
-_IMG_PORTRAIT_CONTENT_RE = re.compile(r"人像|肖像|写真|模特|婚纱|半身|全身|立绘|封面|插画|漫画|绘本|角色设定|人物设定|人物|角色|海报|手机壁纸|抖音|快手|小红书|朋友圈|条漫|长图")
-_IMG_LANDSCAPE_CONTENT_RE = re.compile(r"风景|山水|山峦|大海|海洋|草原|森林|星空|宇宙|城市|天际线|街景|建筑群|全景|长卷|战场|史诗|电影感|电影画面|宽幅|横幅|banner|桌面壁纸|静物|美食|食物|菜品|室内|家具|房间|客厅|卧室|合影|合照|产品图|商品图", re.IGNORECASE)
-_IMG_PORTRAIT_SCREEN_RE = re.compile(r"竖屏|竖版|竖构图|竖图|手机壁纸|手机海报|抖音|快手|小红书|朋友圈|条漫|长图|海报")
-_IMG_LANDSCAPE_WIDE_RE = re.compile(r"横屏|横版|横构图|横图|宽屏|宽幅|横幅|banner|宽银幕|桌面壁纸|全景|长卷|电影感|电影画面|风景|山水|城市|天际线|海洋|大海|草原|山脉|战场|宇宙|星空", re.IGNORECASE)
 DEFAULT_VIDEO_BASE = "https://api.aisenyu.com/v1"
 DEFAULT_VIDEO_MODEL = "muse-video-2"
 DEFAULT_VIDEO_ASPECT = "16:9"
@@ -288,20 +274,6 @@ def _detect_image_explicit_aspect(text, resolution=DEFAULT_IMAGE_RESOLUTION):
     return ""
 
 
-def _detect_image_content_aspect(text):
-    normalized = _normalize_image_prompt_text(text)
-    has_square = bool(_IMG_SQUARE_CONTENT_RE.search(normalized))
-    has_portrait = bool(_IMG_PORTRAIT_CONTENT_RE.search(normalized))
-    has_landscape = bool(_IMG_LANDSCAPE_CONTENT_RE.search(normalized))
-    if has_square and not has_portrait:
-        return "1:1"
-    if has_portrait and not has_landscape:
-        return "9:16" if _IMG_PORTRAIT_SCREEN_RE.search(normalized) else "3:4"
-    if has_landscape and not has_portrait:
-        return "16:9" if _IMG_LANDSCAPE_WIDE_RE.search(normalized) else "4:3"
-    return ""
-
-
 def _nearest_image_aspect(width, height):
     try:
         aspect = float(width) / float(height)
@@ -383,48 +355,6 @@ def _reference_image_dimensions(reference_image):
     return image_dimensions(reference_image.get("data"))
 
 
-_IMAGE_TEXT_REQUEST_RE = re.compile(
-    r"(?<![a-z])(text|typography|caption|slogan|title)(?![a-z])|"
-    r"文字|标题|字幕|标语|口号|文案|字样|写着|写上|写一句|写一行|印着|印上|签名|水印|logo",
-    re.IGNORECASE,
-)
-_IMAGE_NO_TEXT_RE = re.compile(
-    r"(?:不要|别|禁止|无需|不用|无)\s*(?:出现|添加|加|带|任何)?\s*"
-    r"(?:文字|标题|字幕|标语|口号|文案|字样|水印|签名|logo)|"
-    r"(?:no|without|do not|don't)\s+(?:any\s+)?(?:text|caption|title|logo|watermark)",
-    re.IGNORECASE,
-)
-_IMAGE_NO_TEXT_GUARD = (
-    "画面要求：除非提示中明确要求出现文字，否则不要添加任何文字、字母、数字、标题、字幕、"
-    "标语、水印、签名或LOGO，只呈现画面内容。"
-)
-
-
-_IMAGE_DENSE_LAYOUT_RE = re.compile(
-    r"信息图|图表|流程图|思维导图|架构图|海报|封面设计|版式",
-    re.IGNORECASE,
-)
-
-
-def _prompt_requests_visible_text(text):
-    value = str(text or "")
-    if _IMAGE_NO_TEXT_RE.search(value):
-        return False
-    return bool(_IMAGE_TEXT_REQUEST_RE.search(value))
-
-
-def _parse_image_hd_mode(prompt):
-    """Strip a leading 4K/高清 mode flag from the prompt, if present."""
-    text = str(prompt or "").strip()
-    match = _IMG_HD_FLAG_RE.match(text)
-    if not match:
-        return text, False
-    rest = match.group(1).strip()
-    if not rest:
-        return text, False
-    return rest, True
-
-
 def _apply_image_edit_template(prompt, template):
     text = str(prompt or "").strip()
     tpl = str(template or "").strip()
@@ -434,9 +364,6 @@ def _apply_image_edit_template(prompt, template):
 
 
 def _select_image_edit_complexity(prompt, env):
-    value = str(prompt or "")
-    if _prompt_requests_visible_text(value) or _IMAGE_DENSE_LAYOUT_RE.search(value):
-        return "high"
     configured = str((env or {}).get("IMAGE_EDIT_COMPLEXITY") or "").strip().lower()
     return configured if configured in IMAGE_COMPLEXITIES else DEFAULT_IMAGE_EDIT_COMPLEXITY
 
@@ -463,9 +390,6 @@ def prepare_image_request(prompt, reference_image=None, explicit_size="", resolu
         if dims:
             ratio = _nearest_image_aspect(dims[0], dims[1])
             source = "reference"
-    if not ratio:
-        ratio = _detect_image_content_aspect(original)
-        source = "content"
     if not ratio:
         ratio = "3:4"
         source = "default"
@@ -495,22 +419,16 @@ def _image_prompt_enhance_enabled(env):
 
 
 def enhance_image_prompt(prompt, llm, log=None):
-    """Expand a short generation prompt into a detailed image prompt via LLM."""
+    """Rewrite via the configured system prompt; placeholder is filled with the user's prompt."""
     text = str(prompt or "").strip()
     if not text or llm is None:
         return ""
-    messages = [
-        {"role": "system", "content": IMAGE_PROMPT_ENHANCE_SYSTEM},
-        {"role": "user", "content": text},
-    ]
+    system = IMAGE_PROMPT_ENHANCE_SYSTEM.replace("【用户输入主要信息】", text)
     try:
-        result = llm.chat(
-            messages,
-            max_tokens=800,
-            temperature=0.4,
-            timeout=60,
-            web_tools=False,
-        )
+        result = llm.chat([
+            {"role": "system", "content": system},
+            {"role": "user", "content": text},
+        ])
     except Exception as exc:
         if log:
             log(f"image prompt enhance failed: {exc}")
@@ -518,13 +436,7 @@ def enhance_image_prompt(prompt, llm, log=None):
     if isinstance(result, dict):
         result = result.get("content") or ""
     enhanced = str(result or "").strip()
-    enhanced = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", enhanced).strip()
-    enhanced = re.sub(r"^(?:优化后的?)?(?:生图|图像)?提示词\s*[：:]\s*", "", enhanced).strip()
-    if len(enhanced) < 20:
-        return ""
-    if len(enhanced) > 1200:
-        enhanced = enhanced[:1200].rstrip()
-    if log:
+    if enhanced and log:
         log(f"image prompt enhanced chars={len(text)}->{len(enhanced)} preview={enhanced[:80]!r}")
     return enhanced
 
@@ -536,13 +448,15 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
     base = _base_url(env.get("IMAGE_BASE_URL"), DEFAULT_IMAGE_BASE)
     model = (env.get("IMAGE_MODEL") or "").strip() or DEFAULT_IMAGE_MODEL
     explicit_size = (env.get("IMAGE_SIZE") or "").strip()
-    prompt_text, hd_mode = _parse_image_hd_mode(prompt)
-    if hd_mode:
-        resolution = DEFAULT_IMAGE_HD_RESOLUTION
-        quality = DEFAULT_IMAGE_HD_QUALITY
-    else:
-        resolution = _normalize_image_resolution(env.get("IMAGE_RESOLUTION") or DEFAULT_IMAGE_RESOLUTION)
-        quality = _normalize_image_quality(env.get("IMAGE_QUALITY") or DEFAULT_IMAGE_QUALITY)
+    output_format = (env.get("IMAGE_OUTPUT_FORMAT") or "").strip().lower()
+    if output_format not in IMAGE_OUTPUT_FORMATS:
+        output_format = ""
+    moderation = (env.get("IMAGE_MODERATION") or DEFAULT_IMAGE_MODERATION).strip().lower()
+    if moderation not in IMAGE_MODERATIONS:
+        moderation = DEFAULT_IMAGE_MODERATION
+    prompt_text = str(prompt or "").strip()
+    resolution = _normalize_image_resolution(env.get("IMAGE_RESOLUTION") or DEFAULT_IMAGE_RESOLUTION)
+    quality = _normalize_image_quality(env.get("IMAGE_QUALITY") or DEFAULT_IMAGE_QUALITY)
     timeout = int((env.get("IMAGE_TIMEOUT_SECONDS") or "").strip() or DEFAULT_IMAGE_TIMEOUT)
     timeout = max(30, min(timeout, 300))
     prepared = prepare_image_request(
@@ -567,7 +481,10 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         "size": size,
         "n": 1,
         "quality": quality,
+        "moderation": moderation,
     }
+    if output_format:
+        payload["output_format"] = output_format
     if ":" in size:
         payload["resolution"] = resolution
     # The project backend only sends response_format for DALL-E-style models.
@@ -590,12 +507,13 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
             if log:
                 log(
                     f"image edit request model={model} size={size} quality={quality} complexity={complexity} "
+                    f"format={output_format or 'default'} moderation={moderation} "
                     f"tier={resolution} resolution={payload.get('resolution') or '-'} aspect={aspect_label} "
                     f"source={prepared.get('source')} reference={ref_mime} prompt={final_prompt[:80]!r}"
                 )
     if log and not (reference_image and payload.get("images")):
         log(
-            f"image request model={model} size={size} quality={quality} tier={resolution} "
+            f"image request model={model} size={size} quality={quality} format={output_format or 'default'} moderation={moderation} tier={resolution} "
             f"resolution={payload.get('resolution') or '-'} aspect={aspect_label} source={prepared.get('source')} "
             f"prompt={final_prompt[:80]!r}"
         )
@@ -652,8 +570,10 @@ def generate_image(prompt, env, out_dir, filename_base, log=None, reference_imag
         "size": size,
         "quality": quality,
         "complexity": complexity,
+        "output_format": output_format or "png",
+        "moderation": moderation,
         "tier": resolution,
-        "hd": hd_mode,
+        "hd": False,
         "prompt_enhanced": bool(not reference_image and final_prompt != prepared["prompt"]),
         "resolution": payload.get("resolution") or "",
         "aspect": aspect_label,

@@ -37,6 +37,17 @@ BOT_DIR = os.environ.get("WEIXIN_BOT_DIR", "/opt/wechat-agent/weixin-group-bot")
 STATE_FILE = os.environ.get("WEIXIN_BOT_STATE_FILE", os.path.join(BOT_DIR, "state.json"))
 LOG_FILE = os.environ.get("WEIXIN_BOT_LOG_FILE", os.path.join(BOT_DIR, "bot.log"))
 ENV_FILE = os.environ.get("WEIXIN_BOT_ENV_FILE", os.path.join(BOT_DIR, "aisenyu.env"))
+
+
+def current_aisenyu_env(fallback=None):
+    """Re-read aisenyu.env per job so image config changes apply without restarting the bot."""
+    try:
+        env = aisenyu.load_env(ENV_FILE)
+        if env:
+            return env
+    except Exception as exc:
+        logger.warning("aisenyu env reload failed: %s", exc)
+    return fallback or {}
 TOKEN_FILE = os.environ.get("WEIXIN_BOT_TOKEN_FILE", "/opt/wechat-agent/weixin-runtime/api-token")
 MCP_BASE = os.environ.get("WEIXIN_BOT_MCP_BASE", "http://127.0.0.1:3000")
 FILES_BOT_DIR = os.environ.get("WEIXIN_BOT_FILES_DIR", "/opt/wechat-agent/weixin-runtime/files/bot")
@@ -2301,11 +2312,13 @@ class Bot:
                     log(f"reference image source={reference.get('source')} bytes={len(reference.get('data') or b'')}")
                 # Image handling (LLM prompt expansion, edit template, complexity)
                 # lives in aisenyu.generate_image(); pass the LLM for expansion.
+                media_env = current_aisenyu_env(self.env)
                 path, meta = aisenyu.generate_image(
-                    prompt, self.env, FILES_BOT_DIR, base, log=log,
+                    prompt, media_env, FILES_BOT_DIR, base, log=log,
                     reference_image=reference, llm=self.llm,
                 )
             else:
+                media_env = current_aisenyu_env(self.env)
                 reference = self._resolve_reference_image(job)
                 reference_video = self._resolve_reference_video(job)
                 task_id = job.get("task_id")
@@ -2316,7 +2329,7 @@ class Bot:
                     if reference and not reference_video:
                         kwargs["reference_images"] = [reference]
                     try:
-                        task_id = aisenyu.submit_video(prompt, self.env, log=log, **kwargs)
+                        task_id = aisenyu.submit_video(prompt, media_env, log=log, **kwargs)
                         log(
                             f"video reference attached images={1 if (reference and not reference_video) else 0} "
                             f"videos={1 if reference_video else 0}"
@@ -2327,10 +2340,10 @@ class Bot:
                         # Keep the same reference payload on retry; never silently
                         # downgrade a referenced video request to text-only.
                         log(f"video submit with reference failed ({exc}); retrying with the same reference")
-                        task_id = aisenyu.submit_video(prompt, self.env, log=log, **kwargs)
+                        task_id = aisenyu.submit_video(prompt, media_env, log=log, **kwargs)
                     self.state.update_job(job_id, task_id=task_id)
                 path, meta = aisenyu.wait_and_download_video(
-                    task_id, self.env, FILES_BOT_DIR, base, log=log, max_wait=900
+                    task_id, media_env, FILES_BOT_DIR, base, log=log, max_wait=900
                 )
         except Exception as exc:
             logger.error("[job %s] media generation failed: %s", job_id, exc)
