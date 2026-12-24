@@ -21,6 +21,13 @@ DEFAULT_IMAGE_HD_QUALITY = "max"
 DEFAULT_IMAGE_EDIT_COMPLEXITY = "high"
 DEFAULT_IMAGE_EDIT_PROMPT_TEMPLATE = ""
 DEFAULT_IMAGE_PROMPT_ENHANCE = False
+IMAGE_PROMPT_ENHANCE_SYSTEM = (
+    "以【用户输入主要信息】为主题，层次突出。中央主体为明确的高端展示，高清细腻，清晰可见，完整呈现，顶尖艺术级完成度。"
+    "整体保持高级克制、非色情、非挑逗，非动漫、非cosplay、非电商海报。\n\n"
+    "版式固定：主标题+副标题+导语；引线标注；所有文字必须清晰规整可读，不要乱码。"
+    "背景质感，整体高级、克制、专业、可收藏。 "
+    "主题文字与说明围绕【用户输入主要信息】展开，体现该主题的材质、纹样、色彩寓意与结构拆解。"
+)
 DEFAULT_IMAGE_TIMEOUT = 300
 IMAGE_MAX_EDGE = 4096
 IMAGE_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
@@ -412,12 +419,16 @@ def _image_prompt_enhance_enabled(env):
 
 
 def enhance_image_prompt(prompt, llm, log=None):
-    """Free LLM rewrite: send only the user's prompt, no system prompt or rules."""
+    """Rewrite via the configured system prompt; placeholder is filled with the user's prompt."""
     text = str(prompt or "").strip()
     if not text or llm is None:
         return ""
+    system = IMAGE_PROMPT_ENHANCE_SYSTEM.replace("【用户输入主要信息】", text)
     try:
-        result = llm.chat([{"role": "user", "content": text}])
+        result = llm.chat([
+            {"role": "system", "content": system},
+            {"role": "user", "content": text},
+        ])
     except Exception as exc:
         if log:
             log(f"image prompt enhance failed: {exc}")
