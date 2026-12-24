@@ -1032,6 +1032,19 @@ def strip_mention(text):
     return cleaned.lstrip(":：,，、-— ").strip()
 
 
+def classification_extra_context(job):
+    """Quoted/original text that helps the safety classifier see the real topic."""
+    pieces = []
+    quoted = str(job.get("quoted_content") or "").strip()
+    if quoted:
+        pieces.append("引用内容：" + quoted[:1200])
+    raw = str(job.get("raw_text") or "").strip()
+    text = str(job.get("text") or job.get("prompt") or "").strip()
+    if raw and raw != quoted and raw != text:
+        pieces.append("消息原文：" + raw[:1200])
+    return "\n\n".join(pieces)
+
+
 def message_cursor(msg):
     return (int(msg.get("timestamp") or 0), int(msg.get("local_id") or 0))
 
@@ -2410,7 +2423,9 @@ class Bot:
             bool(job.get("quoted_content")),
         )
         if self.llm is not None and "safety" not in job:
-            verdict = paomian.classify_message(self.llm, text, [])
+            verdict = paomian.classify_message(
+                self.llm, text, [], extra_context=classification_extra_context(job)
+            )
             job["safety"] = verdict.get("safety", "allow")
             self.state.update_job(
                 job_id,
@@ -2488,7 +2503,9 @@ class Bot:
             self.state.remove_job(job_id)
             return
         if "safety" not in job or "intent" not in job:
-            verdict = paomian.classify_message(self.llm, text, context)
+            verdict = paomian.classify_message(
+                self.llm, text, context, extra_context=classification_extra_context(job)
+            )
             job.update(verdict)
             self.state.update_job(
                 job_id,
