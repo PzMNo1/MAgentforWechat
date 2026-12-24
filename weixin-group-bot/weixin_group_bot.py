@@ -2279,6 +2279,29 @@ class Bot:
             "[job %s] start kind=%s group=%r sender=%s prompt=%r",
             job_id, kind, chat_name, job.get("sender", ""), prompt[:120],
         )
+        if job.get("topic_safety") not in ("allow", "refuse"):
+            verdict = paomian.classify_media_prompt(self.llm, prompt, kind=kind)
+            job["topic_safety"] = "refuse" if verdict.get("sensitive") else "allow"
+            job["topic_safety_category"] = verdict.get("category", "")
+            job["topic_safety_reason"] = verdict.get("reason", "")
+            self.state.update_job(
+                job_id,
+                topic_safety=job["topic_safety"],
+                topic_safety_category=job["topic_safety_category"],
+                topic_safety_reason=job["topic_safety_reason"],
+            )
+            log(
+                f"topic safety={job['topic_safety']} "
+                f"category={job['topic_safety_category']} "
+                f"reason={job['topic_safety_reason']}"
+            )
+        if job.get("topic_safety") == "refuse":
+            self._send_text_retry(
+                job_id, paomian.SENSITIVE_MEDIA_REFUSAL_TEXT,
+                chat_name=chat_name, chat_username=chat_username,
+            )
+            self.state.remove_job(job_id)
+            return
         try:
             if job.get("generation_safety") not in ("allow", "refuse"):
                 verdict = paomian.moderate_generation_prompt(self.llm, prompt, kind=kind)
